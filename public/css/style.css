@@ -356,7 +356,6 @@ body:has(.comments-panel.collapsed) .desktop-floating-nav {
   overflow: hidden;
   padding: 0;
   contain: layout style;
-  content-visibility: auto;
 }
 
 /* Wrapper que acopla el video y sus botones */
@@ -483,14 +482,55 @@ body:has(.comments-panel.collapsed) .desktop-floating-nav {
   border: none;
   pointer-events: none !important; /* BLOQUEO TOTAL DE CLICS A YOUTUBE */
   user-select: none;
+  z-index: 2;
 }
 
 .video-player-container video {
+  position: relative;
   width: 100%;
   height: 100%;
   object-fit: contain;
   background-color: #000;
   pointer-events: none !important;
+  z-index: 2;
+}
+
+.video-stream-el {
+  opacity: 0;
+  transition: opacity 0.28s ease;
+}
+
+.video-stream-el.is-ready {
+  opacity: 1;
+}
+
+.live-connecting-pill {
+  position: absolute;
+  top: 68%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(12, 12, 16, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(8px);
+  color: #f4f4f5;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 8px 16px;
+  border-radius: 999px;
+  z-index: 3;
+  pointer-events: none;
+  letter-spacing: 0.3px;
+}
+
+.live-connecting-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent-yellow);
+  animation: pulseLive 1s infinite;
 }
 
 /* Poster de respaldo */
@@ -501,8 +541,10 @@ body:has(.comments-panel.collapsed) .desktop-floating-nav {
   position: absolute;
   top: 0;
   left: 0;
-  opacity: 0.9;
+  opacity: 1;
+  background-color: #07070a;
   cursor: default;
+  z-index: 1;
 }
 
 /* Top Video Controls Overlay (Limpio, con degradado para cubrir títulos de YouTube) */

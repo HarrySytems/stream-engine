@@ -26,9 +26,46 @@
   let scrollDebounceTimer = null;
   let isWheelScrolling   = false;
   let wheelTimeout       = null;
+  let lastWheelTime      = 0;
   let targetWheelIndex   = 0;
   let feedObserver       = null;
   let isAppending        = false;
+
+  // Fallback visual SVG limpio si alguna imagen externa falla al cargar (nunca muestra iconos rotos)
+  const SAFE_POSTER_FALLBACK_SVG = 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 540 960" width="540" height="960">' +
+    '<defs><radialGradient id="g" cx="50%" cy="45%" r="65%"><stop offset="0%" stop-color="#1b1c26"/><stop offset="100%" stop-color="#060609"/></radialGradient></defs>' +
+    '<rect width="540" height="960" fill="url(#g)"/>' +
+    '<circle cx="270" cy="430" r="64" fill="none" stroke="#ffcc00" stroke-opacity="0.35" stroke-width="3"/>' +
+    '<polygon points="254,402 302,430 254,458" fill="#ffcc00" fill-opacity="0.55"/>' +
+    '</svg>'
+  );
+
+  function createPosterImgElement(item, eager) {
+    const img = document.createElement('img');
+    img.src = (item && item.poster) ? item.poster : SAFE_POSTER_FALLBACK_SVG;
+    img.alt = '';
+    img.className = 'video-poster-fallback';
+    img.loading = eager ? 'eager' : 'lazy';
+    img.decoding = 'async';
+    img.onerror = () => {
+      if (img.src !== SAFE_POSTER_FALLBACK_SVG) {
+        img.onerror = null;
+        img.src = SAFE_POSTER_FALLBACK_SVG;
+      }
+    };
+    return img;
+  }
+
+  function preloadAdjacentPosters(centerIdx) {
+    for (let i = centerIdx; i <= Math.min(currentFeed.length - 1, centerIdx + 4); i++) {
+      const it = currentFeed[i];
+      if (!it || !it.poster) continue;
+      const container = document.getElementById(`player-container-${i}`);
+      const img = container ? container.querySelector('.video-poster-fallback') : null;
+      if (img && img.loading !== 'eager') img.loading = 'eager';
+    }
+  }
 
   // Cola de timers para desmutear de forma fiable y segura
   let activeUnmuteTimers = [];
@@ -251,7 +288,9 @@
     if (index >= currentFeed.length - 4) appendMoreReels();
     const safeIndex = Math.min(currentFeed.length - 1, index);
     const targetReel = document.getElementById(`reel-${safeIndex}`);
-    if (targetReel) targetReel.scrollIntoView({ behavior: 'smooth' });
+    if (targetReel && feedContainer) {
+      feedContainer.scrollTo({ top: targetReel.offsetTop, behavior: 'smooth' });
+    }
   }
 
   // ============================================================
@@ -260,17 +299,26 @@
   function setupWheelNavigation() {
     feedContainer.addEventListener('wheel', e => {
       if (e.target.closest('#commentsPanel')) return;
-      if (Math.abs(e.deltaY) > 25) {
-        if (wheelTimeout) clearTimeout(wheelTimeout);
-        const direction = e.deltaY > 0 ? 1 : -1;
-        targetWheelIndex = Math.max(0, (isWheelScrolling ? targetWheelIndex : currentActiveIndex) + direction);
-        if (targetWheelIndex >= currentFeed.length - 4) appendMoreReels();
-        targetWheelIndex = Math.min(currentFeed.length - 1, targetWheelIndex);
-        isWheelScrolling = true;
-        scrollToIndex(targetWheelIndex);
-        wheelTimeout = setTimeout(() => { isWheelScrolling = false; }, 150);
-      }
-    }, { passive: true });
+      if (Math.abs(e.deltaY) < 12) return;
+      e.preventDefault();
+
+      const now = Date.now();
+      if (isWheelScrolling || (now - lastWheelTime) < 360) return;
+
+      const direction = e.deltaY > 0 ? 1 : -1;
+      const nextIndex = Math.max(0, currentActiveIndex + direction);
+      if (nextIndex >= currentFeed.length - 4) appendMoreReels();
+      const clamped = Math.min(currentFeed.length - 1, nextIndex);
+      if (clamped === currentActiveIndex) return;
+
+      isWheelScrolling = true;
+      lastWheelTime = now;
+      targetWheelIndex = clamped;
+      scrollToIndex(clamped);
+
+      if (wheelTimeout) clearTimeout(wheelTimeout);
+      wheelTimeout = setTimeout(() => { isWheelScrolling = false; }, 360);
+    }, { passive: false });
   }
 
   function setupKeyNavigation() {
@@ -409,9 +457,7 @@
           ` : ''}
 
           <!-- Contenedor del reproductor de video / iframe -->
-          <div class="video-player-container" id="player-container-${index}">
-            <img src="${item.poster}" alt="${item.titulo}" class="video-poster-fallback" loading="${index < 3 ? 'eager' : 'lazy'}">
-          </div>
+          <div class="video-player-container" id="player-container-${index}"></div>
 
           <!-- Controles superiores: Solo badge EN VIVO (canales) y botón de sonido -->
           <div class="video-top-overlay">
@@ -462,6 +508,11 @@
         </div>
       </div>
     `;
+
+    const playerHost = reel.querySelector(`#player-container-${index}`);
+    if (playerHost) {
+      playerHost.appendChild(createPosterImgElement(item, index < 10));
+    }
 
     bindReelEvents(reel, index);
     return reel;
@@ -605,6 +656,16 @@
   // ============================================================
   // OBSERVER DE SCROLL (AUTOPLAY FLUIDO)
   // ============================================================
+  function _muteOtherContainers(activeIdx) {
+    document.querySelectorAll('[id^="player-container-"]').forEach(c => {
+      if (c.id !== `player-container-${activeIdx}`) {
+        _applyAudioToContainer(c, true);
+        const v = c.querySelector('video');
+        if (v && !v.paused) v.pause();
+      }
+    });
+  }
+
   function setupScrollObserver() {
     if (feedObserver) feedObserver.disconnect();
 
@@ -613,9 +674,11 @@
         const reel  = entry.target;
         const index = parseInt(reel.dataset.index, 10);
 
-        if (entry.isIntersecting) {
+        if (entry.isIntersecting && entry.intersectionRatio >= 0.55) {
           currentActiveIndex = index;
           updateFloatingArrowsState();
+          preloadAdjacentPosters(index);
+          _muteOtherContainers(index);
 
           if (currentActiveIndex >= currentFeed.length - 4) appendMoreReels();
 
@@ -624,14 +687,14 @@
             mountActiveMedia(index);
             const movieId = reel.dataset.id;
             if (movieId) loadCommentsForMovie(movieId);
-          }, 80);
-        } else {
+          }, 120);
+        } else if (!entry.isIntersecting || entry.intersectionRatio < 0.05) {
           if (index !== currentActiveIndex) {
             unmountMedia(index);
           }
         }
       });
-    }, { root: feedContainer, threshold: 0.40 });
+    }, { root: feedContainer, threshold: [0.05, 0.55] });
 
     document.querySelectorAll('.reel-item').forEach(reel => feedObserver.observe(reel));
   }
@@ -756,13 +819,16 @@
           try { otherIframe.src = 'about:blank'; } catch (e) {}
           otherIframe.remove();
         }
-        // Restaurar póster de respaldo
+        const otherConnecting = otherContainer.querySelector('.live-connecting-pill');
+        if (otherConnecting) otherConnecting.remove();
+
+        // Restaurar póster de respaldo seguro
         const parentReel = otherContainer.closest('.reel-item');
         if (parentReel) {
           const parentIdx = parseInt(parentReel.dataset.index, 10);
           const parentItem = currentFeed[parentIdx];
           if (parentItem && !otherContainer.querySelector('.video-poster-fallback')) {
-            otherContainer.innerHTML = `<img src="${parentItem.poster}" alt="${parentItem.titulo}" class="video-poster-fallback" loading="lazy">`;
+            otherContainer.appendChild(createPosterImgElement(parentItem, true));
           }
         }
       }
@@ -796,7 +862,17 @@
 
     // ── CANAL EN VIVO (HLS / HTML5) ──
     if (item.streamUrl) {
-      container.innerHTML = '';
+      // Mantener el póster limpio debajo mientras el canal en vivo conecta (evita pantalla negra abrupta)
+      if (!container.querySelector('.video-poster-fallback')) {
+        container.appendChild(createPosterImgElement(item, true));
+      }
+      container.querySelectorAll('iframe, video, .live-connecting-pill').forEach(el => el.remove());
+
+      const connectingPill = document.createElement('div');
+      connectingPill.className = 'live-connecting-pill';
+      connectingPill.innerHTML = '<span class="live-connecting-dot"></span><span>Conectando señal...</span>';
+      container.appendChild(connectingPill);
+
       const video = document.createElement('video');
       video.playsInline = true;
       video.autoplay    = true;
@@ -806,8 +882,19 @@
       video.className   = 'video-stream-el';
       container.appendChild(video);
 
+      const markVideoReady = () => {
+        video.classList.add('is-ready');
+        if (connectingPill.parentNode) connectingPill.remove();
+        if (playIndicator) playIndicator.classList.remove('show');
+        if (reel) reel.dataset.paused = 'false';
+      };
+
       video.addEventListener('play',    () => { if (playIndicator) playIndicator.classList.remove('show'); if (reel) reel.dataset.paused = 'false'; });
-      video.addEventListener('playing', () => { if (playIndicator) playIndicator.classList.remove('show'); if (reel) reel.dataset.paused = 'false'; });
+      video.addEventListener('playing', markVideoReady);
+      video.addEventListener('canplay', markVideoReady);
+      video.addEventListener('timeupdate', () => {
+        if (video.currentTime > 0 && !video.classList.contains('is-ready')) markVideoReady();
+      });
       video.addEventListener('pause',   () => { if (playIndicator) playIndicator.classList.add('show');    if (reel) reel.dataset.paused = 'true';  });
 
       if (window.Hls && Hls.isSupported() && item.streamUrl.includes('.m3u8')) {
@@ -836,6 +923,7 @@
                 break;
               default:
                 console.error('[HLS Feed] Fatal error, destroying instance:', data.details);
+                if (connectingPill.parentNode) connectingPill.remove();
                 try { currentHlsInstance.destroy(); } catch (e) {}
                 break;
             }
@@ -877,11 +965,7 @@
 
       // Mantener póster debajo mientras carga
       if (!container.querySelector('.video-poster-fallback') && item.poster) {
-        const posterImg = document.createElement('img');
-        posterImg.src       = item.poster;
-        posterImg.alt       = item.titulo;
-        posterImg.className = 'video-poster-fallback';
-        container.appendChild(posterImg);
+        container.appendChild(createPosterImgElement(item, true));
       }
 
       container.querySelectorAll('video').forEach(v => v.remove());
@@ -946,9 +1030,12 @@
       iframe.remove();
     }
 
-    // Restaurar póster
+    const connectingPill = container.querySelector('.live-connecting-pill');
+    if (connectingPill) connectingPill.remove();
+
+    // Restaurar póster limpio
     if (item && !container.querySelector('.video-poster-fallback')) {
-      container.innerHTML = `<img src="${item.poster}" alt="${item.titulo}" class="video-poster-fallback" loading="lazy">`;
+      container.appendChild(createPosterImgElement(item, true));
     }
   }
 
@@ -962,11 +1049,15 @@
         const targetContainer = document.getElementById(`player-container-${currentActiveIndex}`);
         const currentItem     = currentFeed[currentActiveIndex];
         if (targetContainer && currentItem) {
-          targetContainer.innerHTML = `
-            <div class="video-error-fallback">
-              <img src="${currentItem.poster}" alt="${currentItem.titulo}" class="video-poster-fallback">
-              <div class="video-error-badge"><span>Tráiler en proceso de actualización</span></div>
-            </div>`;
+          targetContainer.innerHTML = '';
+          const wrap = document.createElement('div');
+          wrap.className = 'video-error-fallback';
+          wrap.appendChild(createPosterImgElement(currentItem, true));
+          const badge = document.createElement('div');
+          badge.className = 'video-error-badge';
+          badge.innerHTML = '<span>Tráiler en proceso de actualización</span>';
+          wrap.appendChild(badge);
+          targetContainer.appendChild(wrap);
         }
       }
 
