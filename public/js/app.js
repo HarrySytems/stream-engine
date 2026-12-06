@@ -78,25 +78,88 @@
   // Cola de timers para desmutear de forma fiable y segura
   let activeUnmuteTimers = [];
 
-  // Configuración HLS de alto rendimiento y ultra-baja latencia para arranque instantáneo de canales en vivo
+  // Configuración HLS de alto rendimiento en Full HD (evita caídas a 240p/480p en tarjetas o paneles medianos)
   const HLS_FAST_CONFIG = {
     enableWorker: true,
-    lowLatencyMode: true,
-    backBufferLength: 10,
-    maxBufferLength: 6,
-    maxMaxBufferLength: 10,
-    liveSyncDurationCount: 2,
-    liveMaxLatencyDurationCount: 4,
-    maxBufferSize: 12 * 1024 * 1024,
+    lowLatencyMode: false,
+    backBufferLength: 12,
+    maxBufferLength: 14,
+    maxMaxBufferLength: 24,
+    liveSyncDurationCount: 3,
+    liveMaxLatencyDurationCount: 6,
+    maxBufferSize: 28 * 1024 * 1024,
     maxBufferHole: 0.5,
     highBufferWatchdogPeriod: 1,
     startFragPrefetch: true,
     progressive: true,
-    capLevelToPlayerSize: true,
-    fragLoadingTimeOut: 12000,
-    manifestLoadingTimeOut: 10000,
-    levelLoadingTimeOut: 10000
+    capLevelToPlayerSize: false,
+    abrEwmaDefaultEstimate: 8000000,
+    abrBandWidthFactor: 0.92,
+    abrBandWidthUpFactor: 0.85,
+    fragLoadingTimeOut: 15000,
+    manifestLoadingTimeOut: 12000,
+    levelLoadingTimeOut: 12000
   };
+
+  let proxyApiSupported = !(
+    window.location.protocol === 'file:' ||
+    window.location.hostname.endsWith('github.io')
+  );
+
+  function resolveLiveCandidateUrls(item) {
+    const out = [];
+    if (!item) return out;
+    if (item.hdProxyUrl && proxyApiSupported) {
+      out.push({
+        label: 'Señal 1080p Full HD',
+        url: `/api/proxy?url=${encodeURIComponent(item.hdProxyUrl)}`,
+        isProxy: true
+      });
+    }
+    if (item.streamUrl) {
+      if (item.streamUrl.startsWith('http://')) {
+        if (proxyApiSupported) {
+          out.push({
+            label: 'Señal TDT HD',
+            url: `/api/proxy?url=${encodeURIComponent(item.streamUrl)}`,
+            isProxy: true
+          });
+        }
+      } else {
+        out.push({
+          label: 'Señal Directa CDN',
+          url: item.streamUrl,
+          isProxy: false
+        });
+      }
+    }
+    return out;
+  }
+
+  function pickHighestHlsLevelIndex(levels) {
+    if (!Array.isArray(levels) || !levels.length) return -1;
+    let bestIdx = 0;
+    let bestHeight = -1;
+    let bestBitrate = -1;
+    levels.forEach((lvl, idx) => {
+      const h = Number(lvl && lvl.height) || 0;
+      const b = Number(lvl && lvl.bitrate) || 0;
+      if (h > bestHeight || (h === bestHeight && b > bestBitrate)) {
+        bestHeight = h;
+        bestBitrate = b;
+        bestIdx = idx;
+      }
+    });
+    return bestIdx;
+  }
+
+  function formatHlsQualityLabel(height, fallbackTitle) {
+    const h = Number(height) || 0;
+    if (h >= 1080) return `${h}p Full HD`;
+    if (h >= 720)  return `${h}p HD`;
+    if (h > 0)     return `${h}p`;
+    return (fallbackTitle && fallbackTitle.includes('1080p')) ? '1080p Full HD' : 'Señal en Vivo HD';
+  }
 
   function clearAllUnmuteTimers() {
     activeUnmuteTimers.forEach(t => clearTimeout(t));
@@ -474,6 +537,7 @@
       clearTimeout(timer);
       if (res.status === 404 || res.status === 405) {
         reelsApiSupported = false;
+        proxyApiSupported = false;
         return [];
       }
       if (!res.ok) return [];
@@ -593,7 +657,9 @@
     const isLiveSec = (sectionKey === 'tdt' || sectionKey === 'free' || sectionKey === 'tvcable');
     if (isLiveSec) {
       const rawLive = (window.CATALOG && window.CATALOG[sectionKey]) ? window.CATALOG[sectionKey] : [];
-      const items = rawLive.map(it => normalizeFeedItem(it)).filter(Boolean);
+      const items = rawLive
+        .map(it => normalizeFeedItem(it))
+        .filter(it => it && resolveLiveCandidateUrls(it).length > 0);
       const unseen = items.filter(it => !liveSessionIds.has(it.id) && !(extraExclude && extraExclude.has(it.id)));
       const seen = items.filter(it => liveSessionIds.has(it.id) && !(extraExclude && extraExclude.has(it.id)));
       if (unseen.length > 0 || seen.length > 0) {
@@ -1515,7 +1581,8 @@
     }
 
     // ── CANAL EN VIVO (HLS / HTML5) ──
-    if (item.streamUrl) {
+    const liveCandidates = resolveLiveCandidateUrls(item);
+    if (liveCandidates.length > 0) {
       // Mantener el póster limpio debajo mientras el canal en vivo conecta (evita pantalla negra abrupta)
       if (!container.querySelector('.video-poster-fallback')) {
         container.appendChild(createPosterImgElement(item, true));
@@ -1524,7 +1591,7 @@
 
       const connectingPill = document.createElement('div');
       connectingPill.className = 'live-connecting-pill';
-      connectingPill.innerHTML = '<span class="live-connecting-dot"></span><span>Conectando señal...</span>';
+      connectingPill.innerHTML = '<span class="live-connecting-dot"></span><span>Conectando señal HD...</span>';
       container.appendChild(connectingPill);
 
       const video = document.createElement('video');
@@ -1551,11 +1618,60 @@
       });
       video.addEventListener('pause',   () => { if (playIndicator) playIndicator.classList.add('show');    if (reel) reel.dataset.paused = 'true';  });
 
-      if (window.Hls && Hls.isSupported() && item.streamUrl.includes('.m3u8')) {
-        currentHlsInstance = new Hls(HLS_FAST_CONFIG);
-        currentHlsInstance.loadSource(item.streamUrl);
-        currentHlsInstance.attachMedia(video);
-        currentHlsInstance.on(Hls.Events.MANIFEST_PARSED, () => {
+      let candidateIdx = 0;
+      let feedNetworkRetries = 0;
+
+      const startFeedHlsSource = (cand) => {
+        if (currentHlsInstance) {
+          try { currentHlsInstance.destroy(); } catch (e) {}
+          currentHlsInstance = null;
+        }
+        if (window.Hls && Hls.isSupported() && (cand.url.includes('.m3u8') || cand.isProxy)) {
+          currentHlsInstance = new Hls(HLS_FAST_CONFIG);
+          currentHlsInstance.loadSource(cand.url);
+          currentHlsInstance.attachMedia(video);
+          currentHlsInstance.on(Hls.Events.MANIFEST_PARSED, (_, data) => {
+            const bestIdx = pickHighestHlsLevelIndex(data.levels);
+            if (bestIdx >= 0) {
+              currentHlsInstance.startLevel = bestIdx;
+              currentHlsInstance.currentLevel = bestIdx;
+              currentHlsInstance.nextLevel = bestIdx;
+            }
+            const playPromise = video.play();
+            if (playPromise !== undefined) {
+              playPromise.catch(() => {
+                video.muted = true;
+                video.play().catch(() => {});
+              });
+            }
+          });
+          currentHlsInstance.on(Hls.Events.ERROR, (_, data) => {
+            if (!data.fatal) return;
+            if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+              if (cand.isProxy && data.response && (data.response.code === 404 || data.response.code === 405)) {
+                proxyApiSupported = false;
+              }
+              if (candidateIdx + 1 < liveCandidates.length && (data.response?.code >= 400 || feedNetworkRetries >= 1)) {
+                candidateIdx++;
+                feedNetworkRetries = 0;
+                startFeedHlsSource(liveCandidates[candidateIdx]);
+                return;
+              }
+              if (feedNetworkRetries < 2) {
+                feedNetworkRetries++;
+                currentHlsInstance.startLoad();
+                return;
+              }
+            } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR && feedNetworkRetries < 2) {
+              feedNetworkRetries++;
+              currentHlsInstance.recoverMediaError();
+              return;
+            }
+            if (connectingPill.parentNode) connectingPill.remove();
+            try { currentHlsInstance.destroy(); } catch (e) {}
+          });
+        } else {
+          video.src = cand.url;
           const playPromise = video.play();
           if (playPromise !== undefined) {
             playPromise.catch(() => {
@@ -1563,36 +1679,10 @@
               video.play().catch(() => {});
             });
           }
-        });
-        currentHlsInstance.on(Hls.Events.ERROR, (_, data) => {
-          if (data.fatal) {
-            switch (data.type) {
-              case Hls.ErrorTypes.NETWORK_ERROR:
-                console.warn('[HLS Feed] Network error, reloading...', data.details);
-                currentHlsInstance.startLoad();
-                break;
-              case Hls.ErrorTypes.MEDIA_ERROR:
-                console.warn('[HLS Feed] Media error, recovering...', data.details);
-                currentHlsInstance.recoverMediaError();
-                break;
-              default:
-                console.error('[HLS Feed] Fatal error, destroying instance:', data.details);
-                if (connectingPill.parentNode) connectingPill.remove();
-                try { currentHlsInstance.destroy(); } catch (e) {}
-                break;
-            }
-          }
-        });
-      } else {
-        video.src = item.streamUrl;
-        const playPromise = video.play();
-        if (playPromise !== undefined) {
-          playPromise.catch(() => {
-            video.muted = true;
-            video.play().catch(() => {});
-          });
         }
-      }
+      };
+
+      startFeedHlsSource(liveCandidates[0]);
       return;
     }
 
@@ -2039,7 +2129,7 @@
 
     if (btnBackToFeedText) btnBackToFeedText.textContent = `Volver a ${getSectionDisplayName(currentSection)}`;
 
-    const isLive   = item.tipo === 'canal' || Boolean(item.streamUrl);
+    const isLive   = isLiveItem(item);
     const catPill  = isLive ? 'Canal en Vivo' : (item.tipo === 'serie' ? 'Serie' : (item.tipo === 'anime' ? 'Anime' : 'Película'));
 
     if (fullPlayerCategoryPill) fullPlayerCategoryPill.textContent = catPill;
@@ -2048,7 +2138,7 @@
     if (fullPlayerYear)         fullPlayerYear.textContent         = item.año || '2026';
     if (fullPlayerGenre)        fullPlayerGenre.textContent        = item.categoria || 'Streaming';
     if (fullPlayerRating)       fullPlayerRating.textContent       = `★ ${item.valoracion || '8.5'}`;
-    if (fullPlayerQuality)      fullPlayerQuality.textContent      = isLive ? 'Señal en Vivo HD' : '1080p Full HD';
+    if (fullPlayerQuality)      fullPlayerQuality.textContent      = isLive ? formatHlsQualityLabel(0, item.titulo) : '1080p Full HD';
     if (fullPlayerSynopsis)     fullPlayerSynopsis.textContent     = item.descripcion || 'Sinopsis no disponible.';
 
     if (btnShareFullMovie) {
@@ -2060,10 +2150,14 @@
       };
     }
 
+    const srvLabel = fullPlayerServersContainer ? fullPlayerServersContainer.querySelector('.full-player-servers-label') : null;
     if (isLive) {
+      if (srvLabel) srvLabel.textContent = 'Calidad / Señal:';
       if (fullPlayerServersContainer) fullPlayerServersContainer.style.display = 'none';
+      if (fullPlayerServersList) fullPlayerServersList.innerHTML = '';
       mountCinemaLiveStream(item);
     } else {
+      if (srvLabel) srvLabel.textContent = 'Servidores de Reproducción:';
       if (fullPlayerServersContainer) fullPlayerServersContainer.style.display = 'flex';
       mountCinemaMultiServer(item);
     }
@@ -2091,14 +2185,90 @@
   window.openFullPlayer = openFullPlayer;
   window.closeFullPlayer = closeFullPlayer;
 
+  function renderCinemaQualityPills(hlsInstance, levels, bestIdx, candidates, activeCandIdx, onSwitchCandidate) {
+    if (!fullPlayerServersContainer || !fullPlayerServersList) return;
+    fullPlayerServersList.innerHTML = '';
+
+    // Construir niveles únicos por resolución (ordenados de mayor a menor)
+    const uniqueByHeight = new Map();
+    (levels || []).forEach((lvl, idx) => {
+      const h = Number(lvl && lvl.height) || 0;
+      const b = Number(lvl && lvl.bitrate) || 0;
+      if (!h) return;
+      const prev = uniqueByHeight.get(h);
+      if (!prev || b > prev.bitrate) {
+        uniqueByHeight.set(h, { height: h, bitrate: b, idx });
+      }
+    });
+    const sortedLevels = [...uniqueByHeight.values()].sort((a, b) => b.height - a.height);
+
+    const hasQualityChoices = sortedLevels.length > 1;
+    const hasServerChoices = Array.isArray(candidates) && candidates.length > 1;
+    if (!hasQualityChoices && !hasServerChoices) {
+      fullPlayerServersContainer.style.display = 'none';
+      return;
+    }
+
+    fullPlayerServersContainer.style.display = 'flex';
+    const setActivePill = (groupAttr, clickedBtn) => {
+      fullPlayerServersList.querySelectorAll(`.server-pill[data-group="${groupAttr}"]`).forEach(b => b.classList.remove('active'));
+      clickedBtn.classList.add('active');
+    };
+
+    if (hasQualityChoices) {
+      sortedLevels.forEach(entry => {
+        const isBest = entry.idx === bestIdx;
+        const btn = document.createElement('button');
+        btn.className = `server-pill ${isBest ? 'active' : ''}`;
+        btn.dataset.group = 'quality';
+        btn.textContent = entry.height >= 1080 ? `${entry.height}p Full HD` : `${entry.height}p HD`;
+        btn.addEventListener('click', () => {
+          setActivePill('quality', btn);
+          hlsInstance.currentLevel = entry.idx;
+          hlsInstance.nextLevel = entry.idx;
+          if (fullPlayerQuality) fullPlayerQuality.textContent = formatHlsQualityLabel(entry.height, '');
+        });
+        fullPlayerServersList.appendChild(btn);
+      });
+
+      const autoBtn = document.createElement('button');
+      autoBtn.className = 'server-pill';
+      autoBtn.dataset.group = 'quality';
+      autoBtn.textContent = 'Auto';
+      autoBtn.addEventListener('click', () => {
+        setActivePill('quality', autoBtn);
+        hlsInstance.currentLevel = -1;
+        hlsInstance.nextLevel = -1;
+      });
+      fullPlayerServersList.appendChild(autoBtn);
+    }
+
+    if (hasServerChoices) {
+      candidates.forEach((cand, idx) => {
+        const btn = document.createElement('button');
+        btn.className = `server-pill ${idx === activeCandIdx ? 'active' : ''}`;
+        btn.dataset.group = 'source';
+        btn.textContent = cand.label;
+        btn.addEventListener('click', () => {
+          if (idx === activeCandIdx) return;
+          setActivePill('source', btn);
+          onSwitchCandidate(idx);
+        });
+        fullPlayerServersList.appendChild(btn);
+      });
+    }
+  }
+
   function mountCinemaLiveStream(item) {
     if (!fullPlayerMediaHost) return;
     fullPlayerMediaHost.innerHTML = '';
-    const streamUrl = item.streamUrl || item.urlDestino || '';
+    const candidates = resolveLiveCandidateUrls(item);
+    const fallbackUrl = item.streamUrl || item.urlDestino || '';
+    const initialUrl = candidates[0] ? candidates[0].url : fallbackUrl;
 
-    if (streamUrl.includes('youtube.com') || streamUrl.includes('youtu.be')) {
+    if (initialUrl.includes('youtube.com') || initialUrl.includes('youtu.be')) {
       let ytId = '';
-      const match = streamUrl.match(/^.*(youtu.be\/|v\/|u\/\w\/|embed\/|watch\?v=|&v=|\/live\/)([^#&?]*).*/);
+      const match = initialUrl.match(/^.*(youtu.be\/|v\/|u\/\w\/|embed\/|watch\?v=|&v=|\/live\/)([^#&?]*).*/);
       if (match && match[2].length === 11) ytId = match[2];
       const iframe = document.createElement('iframe');
       iframe.className = 'cinema-iframe';
@@ -2128,18 +2298,90 @@
       if (fullPlayerLoader) fullPlayerLoader.style.display = 'none';
     };
 
-    video.addEventListener('playing', hideCinemaLoader);
+    const syncRealVideoBadge = () => {
+      if (fullPlayerQuality && video.videoHeight > 0) {
+        fullPlayerQuality.textContent = formatHlsQualityLabel(video.videoHeight, item.titulo);
+      }
+    };
+
+    video.addEventListener('playing', () => { hideCinemaLoader(); syncRealVideoBadge(); });
     video.addEventListener('loadeddata', hideCinemaLoader);
+    video.addEventListener('loadedmetadata', syncRealVideoBadge);
+    video.addEventListener('resize', syncRealVideoBadge);
     video.addEventListener('canplay', hideCinemaLoader);
     video.addEventListener('timeupdate', () => {
       if (video.currentTime > 0) hideCinemaLoader();
     });
 
-    if (window.Hls && Hls.isSupported() && streamUrl.includes('.m3u8')) {
-      currentCinemaHls = new Hls(HLS_FAST_CONFIG);
-      currentCinemaHls.loadSource(streamUrl);
-      currentCinemaHls.attachMedia(video);
-      currentCinemaHls.on(Hls.Events.MANIFEST_PARSED, () => {
+    const sourceList = candidates.length ? candidates : [{ label: 'Señal en Vivo', url: fallbackUrl, isProxy: false }];
+    let activeCandIdx = 0;
+    let retries = 0;
+
+    const loadCinemaLiveCandidate = (idx) => {
+      activeCandIdx = idx;
+      retries = 0;
+      const cand = sourceList[idx];
+      if (!cand) return;
+
+      if (currentCinemaHls) {
+        try { currentCinemaHls.destroy(); } catch (e) {}
+        currentCinemaHls = null;
+      }
+
+      if (window.Hls && Hls.isSupported() && (cand.url.includes('.m3u8') || cand.isProxy)) {
+        currentCinemaHls = new Hls(HLS_FAST_CONFIG);
+        currentCinemaHls.loadSource(cand.url);
+        currentCinemaHls.attachMedia(video);
+        currentCinemaHls.on(Hls.Events.MANIFEST_PARSED, (_, data) => {
+          const bestIdx = pickHighestHlsLevelIndex(data.levels);
+          if (bestIdx >= 0) {
+            currentCinemaHls.startLevel = bestIdx;
+            currentCinemaHls.currentLevel = bestIdx;
+            currentCinemaHls.nextLevel = bestIdx;
+            if (fullPlayerQuality && data.levels[bestIdx] && data.levels[bestIdx].height) {
+              fullPlayerQuality.textContent = formatHlsQualityLabel(data.levels[bestIdx].height, item.titulo);
+            }
+          }
+          renderCinemaQualityPills(currentCinemaHls, data.levels, bestIdx, sourceList, activeCandIdx, loadCinemaLiveCandidate);
+          const p = video.play();
+          if (p !== undefined) {
+            p.catch(() => {
+              video.muted = true;
+              video.play().catch(() => {});
+            });
+          }
+        });
+        currentCinemaHls.on(Hls.Events.LEVEL_SWITCHED, (_, data) => {
+          const lvl = currentCinemaHls && currentCinemaHls.levels ? currentCinemaHls.levels[data.level] : null;
+          if (lvl && lvl.height && fullPlayerQuality) {
+            fullPlayerQuality.textContent = formatHlsQualityLabel(lvl.height, item.titulo);
+          }
+        });
+        currentCinemaHls.on(Hls.Events.ERROR, (_, data) => {
+          if (!data.fatal) return;
+          if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+            if (cand.isProxy && data.response && (data.response.code === 404 || data.response.code === 405)) {
+              proxyApiSupported = false;
+            }
+            if (activeCandIdx + 1 < sourceList.length && (data.response?.code >= 400 || retries >= 1)) {
+              loadCinemaLiveCandidate(activeCandIdx + 1);
+              return;
+            }
+            if (retries < 2) {
+              retries++;
+              currentCinemaHls.startLoad();
+              return;
+            }
+          } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR && retries < 2) {
+            retries++;
+            currentCinemaHls.recoverMediaError();
+            return;
+          }
+          hideCinemaLoader();
+          try { currentCinemaHls.destroy(); } catch (e) {}
+        });
+      } else {
+        video.src = cand.url;
         const p = video.play();
         if (p !== undefined) {
           p.catch(() => {
@@ -2147,36 +2389,10 @@
             video.play().catch(() => {});
           });
         }
-      });
-      currentCinemaHls.on(Hls.Events.ERROR, (_, data) => {
-        if (data.fatal) {
-          switch (data.type) {
-            case Hls.ErrorTypes.NETWORK_ERROR:
-              console.warn('[Cinema HLS] Network error, reloading...', data.details);
-              currentCinemaHls.startLoad();
-              break;
-            case Hls.ErrorTypes.MEDIA_ERROR:
-              console.warn('[Cinema HLS] Media error, recovering...', data.details);
-              currentCinemaHls.recoverMediaError();
-              break;
-            default:
-              console.error('[Cinema HLS] Fatal error, stopping:', data.details);
-              hideCinemaLoader();
-              try { currentCinemaHls.destroy(); } catch (e) {}
-              break;
-          }
-        }
-      });
-    } else {
-      video.src = streamUrl;
-      const p = video.play();
-      if (p !== undefined) {
-        p.catch(() => {
-          video.muted = true;
-          video.play().catch(() => {});
-        });
       }
-    }
+    };
+
+    loadCinemaLiveCandidate(0);
   }
 
   function mountCinemaMultiServer(item) {
@@ -2344,12 +2560,13 @@
       Object.keys(window.CATALOG).forEach(sec => {
         (window.CATALOG[sec] || []).forEach(item => {
           if (!seenIds.has(item.id)) {
+            if (isLiveItem(item) && resolveLiveCandidateUrls(item).length === 0) return;
             const titleMatch = item.titulo      && item.titulo.toLowerCase().includes(qLower);
             const catMatch   = item.categoria   && item.categoria.toLowerCase().includes(qLower);
             const descMatch  = item.descripcion && item.descripcion.toLowerCase().includes(qLower);
             if (titleMatch || catMatch || descMatch) {
               seenIds.add(item.id);
-              localMatches.push(item);
+              localMatches.push(normalizeFeedItem(item) || item);
             }
           }
         });
