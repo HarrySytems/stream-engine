@@ -96,9 +96,9 @@
     abrEwmaDefaultEstimate: 8000000,
     abrBandWidthFactor: 0.92,
     abrBandWidthUpFactor: 0.85,
-    fragLoadingTimeOut: 15000,
-    manifestLoadingTimeOut: 12000,
-    levelLoadingTimeOut: 12000
+    fragLoadingTimeOut: 20000,
+    manifestLoadingTimeOut: 14000,
+    levelLoadingTimeOut: 14000
   };
 
   let proxyApiSupported = !(
@@ -2150,9 +2150,9 @@
       };
     }
 
-    const srvLabel = fullPlayerServersContainer ? fullPlayerServersContainer.querySelector('.full-player-servers-label') : null;
+    const srvLabel = fullPlayerServersContainer ? fullPlayerServersContainer.querySelector('.servers-label span') : null;
     if (isLive) {
-      if (srvLabel) srvLabel.textContent = 'Calidad / Señal:';
+      if (srvLabel) srvLabel.textContent = 'Calidad / Señal en Vivo:';
       if (fullPlayerServersContainer) fullPlayerServersContainer.style.display = 'none';
       if (fullPlayerServersList) fullPlayerServersList.innerHTML = '';
       mountCinemaLiveStream(item);
