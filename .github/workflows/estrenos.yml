@@ -28,5 +28,5 @@ jobs:
         run: |
           git config --global user.name 'GitHub Action'
           git config --global user.email 'action@github.com'
-          git add estrenos.json
-          git diff --quiet && git diff --staged --quiet || (git commit -m 'Estrenos 2025-2026 actualizados automáticamente' && git push)
+          git add estrenos.json peliculas.json public/data/daily-estrenos.json
+          git diff --quiet && git diff --staged --quiet || (git commit -m 'Estrenos y catálogo diarios actualizados automáticamente' && git push)
