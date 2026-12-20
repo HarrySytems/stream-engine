@@ -752,6 +752,34 @@
   const fullPlayerTitle        = document.getElementById('fullPlayerTitle');
   const fullPlayerSynopsis     = document.getElementById('fullPlayerSynopsis');
 
+  // Vista Catálogo Completo
+  const catalogView            = document.getElementById('catalogView');
+  const catalogSubtitle        = document.getElementById('catalogSubtitle');
+  const catalogSortSelect      = document.getElementById('catalogSortSelect');
+  const catalogSearchInput     = document.getElementById('catalogSearchInput');
+  const btnCatalogSearchClear  = document.getElementById('btnCatalogSearchClear');
+  const catalogFilters         = document.getElementById('catalogFilters');
+  const catalogContent         = document.getElementById('catalogContent');
+
+  const catalogState = {
+    apiSupported: !(window.location.protocol === 'file:' || window.location.hostname.endsWith('github.io')),
+    overview: null,
+    tipo: 'all',
+    categoria: '',
+    sort: 'recent',
+    q: '',
+    page: 1,
+    limit: 40,
+    total: 0,
+    hasMore: false,
+    items: [],
+    loading: false,
+    reqId: 0,
+    scrollTop: 0,
+    searchTimer: null,
+    eventsBound: false
+  };
+
   // Comprobar protocolo file:///
   if (window.location.protocol === 'file:') {
     fetch('http://localhost:3000/index.html', { mode: 'no-cors' })
@@ -801,6 +829,7 @@
     window.addEventListener('keydown',    handleFirstGesture, { once: true, passive: true });
 
     ensureDailyEstrenosLoaded();
+    setupCatalogEvents();
     switchSection('para_ti');
   }
 
@@ -876,6 +905,7 @@
 
   function setupKeyNavigation() {
     window.addEventListener('keydown', e => {
+      if (currentSection === 'catalogo' || document.body.classList.contains('full-player-active')) return;
       const tag = document.activeElement && document.activeElement.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
       if (e.key === 'ArrowDown' || e.key === 'j' || e.key === 'PageDown') {
@@ -954,7 +984,23 @@
 
     // 1. Detener y destruir de raíz todos los reproductores activos (cero audio residual)
     _stopAllMedia();
-    currentMountedId = null;
+
+    // Limpiar búsqueda previa al cambiar de pestaña para evitar texto residual
+    if (sectionKey !== 'catalogo') {
+      clearTimeout(searchDebounceTimer);
+      if (searchInput) searchInput.value = '';
+      if (mobileSearchInput) mobileSearchInput.value = '';
+      if (btnClearSearch) btnClearSearch.style.display = 'none';
+      if (btnMobileSearchClear) btnMobileSearchClear.style.display = 'none';
+      if (mobileNavSearch) mobileNavSearch.style.display = 'none';
+      if (mobileNavDefault) mobileNavDefault.style.display = 'flex';
+    } else {
+      clearTimeout(searchDebounceTimer);
+      if (searchInput) searchInput.value = catalogState.q || '';
+      if (mobileSearchInput) mobileSearchInput.value = catalogState.q || '';
+      if (btnClearSearch) btnClearSearch.style.display = (catalogState.q || '').trim() ? 'flex' : 'none';
+      if (btnMobileSearchClear) btnMobileSearchClear.style.display = (catalogState.q || '').trim() ? 'flex' : 'none';
+    }
 
     // 2. Actualizar estado visual de pestañas en desktop y móvil
     if (sidebarNav) {
@@ -972,6 +1018,16 @@
         }
       });
     }
+
+    if (sectionKey === 'catalogo') {
+      document.body.classList.add('catalog-active');
+      if (catalogView) catalogView.style.display = 'block';
+      await openCatalogView();
+      return;
+    }
+
+    document.body.classList.remove('catalog-active');
+    if (catalogView) catalogView.style.display = 'none';
 
     const applyInitialFeed = (items) => {
       activeFeedIds = new Set();
@@ -2079,7 +2135,7 @@
   let activeCinemaItem = null;
 
   function getSectionDisplayName(sec) {
-    const names = { peliculas:'Películas', series:'Series', anime:'Anime', tdt:'TDT', free:'FREE', tvcable:'TV Cable' };
+    const names = { peliculas:'Películas', series:'Series', anime:'Anime', tdt:'TDT', free:'FREE', tvcable:'TV Cable', catalogo:'Catálogo' };
     return names[sec] || 'Para ti';
   }
 
@@ -2155,6 +2211,11 @@
 
     document.body.classList.remove('full-player-active');
     if (fullPlayerOverlay) fullPlayerOverlay.style.display = 'none';
+
+    if (currentSection === 'catalogo') {
+      if (catalogView) catalogView.scrollTop = catalogState.scrollTop || 0;
+      return;
+    }
 
     // Reanudar video del feed
     if (currentFeed && currentFeed[currentActiveIndex]) {
@@ -2444,6 +2505,548 @@
   }
 
   // ============================================================
+  // CATÁLOGO COMPLETO POR CATEGORÍAS
+  // ============================================================
+  function getCatalogLiveItems() {
+    const out = [];
+    const seen = new Set();
+    ['tdt', 'free', 'tvcable'].forEach(sec => {
+      const list = (window.CATALOG && window.CATALOG[sec]) ? window.CATALOG[sec] : [];
+      list.forEach(raw => {
+        if (!raw || !raw.id || seen.has(raw.id)) return;
+        const norm = normalizeFeedItem(raw);
+        if (!norm || resolveLiveCandidateUrls(norm).length === 0) return;
+        seen.add(norm.id);
+        out.push(norm);
+      });
+    });
+    return out;
+  }
+
+  function sortCatalogItemsLocal(items, sortKey) {
+    const out = items.slice();
+    if (sortKey === 'rating') {
+      out.sort((a, b) => (parseFloat(b.valoracion) || 0) - (parseFloat(a.valoracion) || 0));
+    } else if (sortKey === 'az') {
+      out.sort((a, b) => a.titulo.localeCompare(b.titulo, 'es', { sensitivity: 'base' }));
+    } else {
+      out.sort((a, b) => {
+        if (a.esEstreno !== b.esEstreno) return a.esEstreno ? -1 : 1;
+        const da = (a.fechaEstreno && /^\d{4}-\d{2}-\d{2}$/.test(a.fechaEstreno)) ? a.fechaEstreno : `${String(a.año || '0000').slice(0, 4)}-01-01`;
+        const db = (b.fechaEstreno && /^\d{4}-\d{2}-\d{2}$/.test(b.fechaEstreno)) ? b.fechaEstreno : `${String(b.año || '0000').slice(0, 4)}-01-01`;
+        if (da !== db) return db.localeCompare(da);
+        return (parseFloat(b.valoracion) || 0) - (parseFloat(a.valoracion) || 0);
+      });
+    }
+    return out;
+  }
+
+  function buildLocalCatalogOverview() {
+    const seen = new Set();
+    const fullList = [];
+    const estrenosList = [];
+    const catMap = new Map();
+    let peliculaCount = 0;
+    let serieCount = 0;
+    let animeCount = 0;
+
+    const addVod = (raw, forcedEstreno) => {
+      if (!raw || !raw.id) return;
+      const norm = normalizeFeedItem(raw, forcedEstreno);
+      if (!norm || isLiveItem(norm) || seen.has(norm.id)) return;
+      seen.add(norm.id);
+      fullList.push(norm);
+      if (norm.esEstreno) estrenosList.push(norm);
+      if (norm.tipo === 'pelicula') peliculaCount++;
+      else if (norm.tipo === 'serie') serieCount++;
+      else if (norm.tipo === 'anime') animeCount++;
+      const cat = norm.categoria || 'Sin categoría';
+      catMap.set(cat, (catMap.get(cat) || 0) + 1);
+    };
+
+    (dailyEstrenosCache.items || []).forEach(it => addVod(it, true));
+    ['para_ti', 'peliculas', 'series', 'anime'].forEach(sec => {
+      ((window.CATALOG && window.CATALOG[sec]) ? window.CATALOG[sec] : []).forEach(it => addVod(it, false));
+    });
+
+    const categories = [...catMap.entries()]
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'es'));
+
+    const shelves = [];
+    if (estrenosList.length) {
+      shelves.push({ key: 'estrenos', label: 'Estrenos y Novedades', tipo: 'estrenos', categoria: '', count: estrenosList.length, items: sortCatalogItemsLocal(estrenosList, 'recent').slice(0, 12) });
+    }
+    categories.forEach(cat => {
+      const list = fullList.filter(it => (it.categoria || 'Sin categoría') === cat.name);
+      if (list.length) {
+        shelves.push({ key: `cat:${cat.name}`, label: cat.name, tipo: 'all', categoria: cat.name, count: cat.count, items: sortCatalogItemsLocal(list, 'recent').slice(0, 12) });
+      }
+    });
+
+    return {
+      total: fullList.length,
+      types: [
+        { key: 'all', label: 'Todo', count: fullList.length },
+        { key: 'estrenos', label: 'Estrenos', count: estrenosList.length },
+        { key: 'pelicula', label: 'Películas', count: peliculaCount },
+        { key: 'serie', label: 'Series', count: serieCount },
+        { key: 'anime', label: 'Anime', count: animeCount }
+      ],
+      categories,
+      shelves,
+      _localItems: fullList
+    };
+  }
+
+  function setupCatalogEvents() {
+    if (catalogState.eventsBound) return;
+    catalogState.eventsBound = true;
+
+    if (catalogSortSelect) {
+      catalogSortSelect.addEventListener('change', () => {
+        catalogState.sort = catalogSortSelect.value || 'recent';
+        catalogState.page = 1;
+        catalogState.items = [];
+        if (catalogState.tipo === 'all' && !catalogState.categoria && !catalogState.q.trim()) {
+          renderCatalogOverview();
+        } else {
+          fetchAndRenderCatalogGrid(false);
+        }
+      });
+    }
+
+    if (catalogSearchInput) {
+      catalogSearchInput.addEventListener('input', () => {
+        const val = catalogSearchInput.value;
+        catalogState.q = val;
+        if (searchInput && searchInput.value !== val) searchInput.value = val;
+        if (mobileSearchInput && mobileSearchInput.value !== val) mobileSearchInput.value = val;
+        if (btnCatalogSearchClear) btnCatalogSearchClear.style.display = val.trim() ? 'block' : 'none';
+        if (btnClearSearch) btnClearSearch.style.display = val.trim() ? 'flex' : 'none';
+        if (btnMobileSearchClear) btnMobileSearchClear.style.display = val.trim() ? 'flex' : 'none';
+        clearTimeout(catalogState.searchTimer);
+        catalogState.searchTimer = setTimeout(() => {
+          catalogState.page = 1;
+          catalogState.items = [];
+          if (catalogState.tipo === 'all' && !catalogState.categoria && !catalogState.q.trim()) {
+            renderCatalogOverview();
+          } else {
+            fetchAndRenderCatalogGrid(false);
+          }
+        }, 220);
+      });
+    }
+
+    if (btnCatalogSearchClear) {
+      btnCatalogSearchClear.addEventListener('click', () => {
+        catalogState.q = '';
+        if (catalogSearchInput) catalogSearchInput.value = '';
+        if (searchInput) searchInput.value = '';
+        if (mobileSearchInput) mobileSearchInput.value = '';
+        btnCatalogSearchClear.style.display = 'none';
+        if (btnClearSearch) btnClearSearch.style.display = 'none';
+        if (btnMobileSearchClear) btnMobileSearchClear.style.display = 'none';
+        catalogState.page = 1;
+        catalogState.items = [];
+        if (catalogState.tipo === 'all' && !catalogState.categoria) renderCatalogOverview();
+        else fetchAndRenderCatalogGrid(false);
+      });
+    }
+
+    if (catalogView) {
+      catalogView.addEventListener('scroll', () => {
+        catalogState.scrollTop = catalogView.scrollTop;
+        if (currentSection !== 'catalogo' || catalogState.loading || !catalogState.hasMore) return;
+        if (catalogState.tipo === 'all' && !catalogState.categoria && !catalogState.q.trim()) return;
+        if (catalogView.scrollTop + catalogView.clientHeight >= catalogView.scrollHeight - 420) {
+          catalogState.page += 1;
+          fetchAndRenderCatalogGrid(true);
+        }
+      });
+    }
+  }
+
+  function createCatalogCardElement(item, eager) {
+    const isLive = isLiveItem(item);
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = 'catalog-card';
+    card.title = item.titulo;
+
+    const topBadge = isLive
+      ? '<span class="catalog-card-badge-top live">EN VIVO</span>'
+      : (item.esEstreno ? '<span class="catalog-card-badge-top">ESTRENO</span>' : '');
+
+    const ratingBadge = item.valoracion
+      ? `<span class="catalog-card-badge-rating">★ ${escapeHTML(String(item.valoracion))}</span>`
+      : '';
+
+    const metaText = isLive
+      ? (item.categoria || item.seccion.toUpperCase())
+      : `${item.categoria || 'Película'} · ${item.año || '2026'}`;
+
+    card.innerHTML = `
+      <div class="catalog-card-poster-wrap">
+        <img class="catalog-card-poster" src="${escapeHTML(item.poster || SAFE_POSTER_FALLBACK_SVG)}" alt="${escapeHTML(item.titulo)}" loading="${eager ? 'eager' : 'lazy'}" decoding="async">
+        ${topBadge}
+        ${ratingBadge}
+      </div>
+      <div class="catalog-card-info">
+        <span class="catalog-card-title">${escapeHTML(item.titulo)}</span>
+        <span class="catalog-card-meta">${escapeHTML(metaText)}</span>
+      </div>
+    `;
+
+    const img = card.querySelector('img');
+    if (img) {
+      img.onerror = () => {
+        if (img.src !== SAFE_POSTER_FALLBACK_SVG) {
+          img.onerror = null;
+          img.src = SAFE_POSTER_FALLBACK_SVG;
+        }
+      };
+    }
+
+    card.addEventListener('click', () => {
+      if (catalogView) catalogState.scrollTop = catalogView.scrollTop;
+      openFullPlayer(item);
+    });
+
+    return card;
+  }
+
+  function renderCatalogFilters() {
+    if (!catalogFilters || !catalogState.overview) return;
+    const liveItems = getCatalogLiveItems();
+    const types = [
+      ...(catalogState.overview.types || []),
+      { key: 'live', label: 'Canales en Vivo', count: liveItems.length }
+    ];
+    const categories = catalogState.overview.categories || [];
+
+    catalogFilters.innerHTML = '';
+
+    const typeGroup = document.createElement('div');
+    typeGroup.className = 'catalog-chip-group';
+    typeGroup.innerHTML = '<span class="catalog-chip-group-label">Tipo</span><div class="catalog-chips-row"></div>';
+    const typeRow = typeGroup.querySelector('.catalog-chips-row');
+
+    types.forEach(t => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `catalog-chip ${catalogState.tipo === t.key && !catalogState.categoria ? 'active' : ''}`;
+      btn.innerHTML = `<span>${escapeHTML(t.label)}</span><span class="catalog-chip-count">${t.count.toLocaleString('es-PE')}</span>`;
+      btn.addEventListener('click', () => {
+        catalogState.tipo = t.key;
+        catalogState.categoria = '';
+        catalogState.page = 1;
+        catalogState.items = [];
+        renderCatalogFilters();
+        if (t.key === 'all' && !catalogState.q.trim()) renderCatalogOverview();
+        else fetchAndRenderCatalogGrid(false);
+      });
+      typeRow.appendChild(btn);
+    });
+
+    const catGroup = document.createElement('div');
+    catGroup.className = 'catalog-chip-group';
+    catGroup.innerHTML = '<span class="catalog-chip-group-label">Todas las categorías</span><div class="catalog-chips-row"></div>';
+    const catRow = catGroup.querySelector('.catalog-chips-row');
+
+    const allCatBtn = document.createElement('button');
+    allCatBtn.type = 'button';
+    allCatBtn.className = `catalog-chip ${!catalogState.categoria && catalogState.tipo === 'all' ? 'active' : ''}`;
+    allCatBtn.innerHTML = `<span>Todas</span><span class="catalog-chip-count">${(catalogState.overview.total || 0).toLocaleString('es-PE')}</span>`;
+    allCatBtn.addEventListener('click', () => {
+      catalogState.tipo = 'all';
+      catalogState.categoria = '';
+      catalogState.page = 1;
+      catalogState.items = [];
+      renderCatalogFilters();
+      if (!catalogState.q.trim()) renderCatalogOverview();
+      else fetchAndRenderCatalogGrid(false);
+    });
+    catRow.appendChild(allCatBtn);
+
+    categories.forEach(cat => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `catalog-chip ${catalogState.categoria === cat.name ? 'active' : ''}`;
+      btn.innerHTML = `<span>${escapeHTML(cat.name)}</span><span class="catalog-chip-count">${cat.count.toLocaleString('es-PE')}</span>`;
+      btn.addEventListener('click', () => {
+        catalogState.tipo = 'all';
+        catalogState.categoria = cat.name;
+        catalogState.page = 1;
+        catalogState.items = [];
+        renderCatalogFilters();
+        fetchAndRenderCatalogGrid(false);
+      });
+      catRow.appendChild(btn);
+    });
+
+    catalogFilters.appendChild(typeGroup);
+    catalogFilters.appendChild(catGroup);
+  }
+
+  function renderCatalogOverview() {
+    if (!catalogContent || !catalogState.overview) return;
+    catalogState.hasMore = false;
+    catalogState.loading = false;
+    catalogContent.innerHTML = '';
+
+    const liveItems = getCatalogLiveItems();
+    const shelves = [...(catalogState.overview.shelves || [])];
+    if (liveItems.length > 0) {
+      shelves.splice(1, 0, {
+        key: 'live',
+        label: 'Canales en Vivo',
+        tipo: 'live',
+        categoria: '',
+        count: liveItems.length,
+        items: liveItems.slice(0, 12)
+      });
+    }
+
+    if (catalogSubtitle) {
+      const totalAll = (catalogState.overview.total || 0) + liveItems.length;
+      catalogSubtitle.textContent = `${totalAll.toLocaleString('es-PE')} títulos y canales ordenados en ${(catalogState.overview.categories || []).length} categorías`;
+    }
+
+    shelves.forEach((shelf, shelfIdx) => {
+      const section = document.createElement('section');
+      section.className = 'catalog-shelf';
+      section.innerHTML = `
+        <div class="catalog-shelf-header">
+          <div class="catalog-shelf-title-wrap">
+            <h2 class="catalog-shelf-title">${escapeHTML(shelf.label)}</h2>
+            <span class="catalog-shelf-count">${shelf.count.toLocaleString('es-PE')}</span>
+          </div>
+          <button type="button" class="catalog-shelf-more">Ver todo →</button>
+        </div>
+        <div class="catalog-shelf-row"></div>
+      `;
+
+      section.querySelector('.catalog-shelf-more').addEventListener('click', () => {
+        catalogState.tipo = shelf.tipo || 'all';
+        catalogState.categoria = shelf.categoria || '';
+        catalogState.page = 1;
+        catalogState.items = [];
+        renderCatalogFilters();
+        if (catalogView) catalogView.scrollTop = 0;
+        fetchAndRenderCatalogGrid(false);
+      });
+
+      const row = section.querySelector('.catalog-shelf-row');
+      (shelf.items || []).forEach((raw, idx) => {
+        const item = normalizeFeedItem(raw) || raw;
+        row.appendChild(createCatalogCardElement(item, shelfIdx < 3 && idx < 6));
+      });
+      catalogContent.appendChild(section);
+    });
+  }
+
+  async function fetchAndRenderCatalogGrid(append) {
+    if (!catalogContent) return;
+    const reqId = ++catalogState.reqId;
+    catalogState.loading = true;
+
+    if (!append) {
+      catalogContent.innerHTML = '<div class="catalog-loading"><div class="spinner"></div><span>Cargando catálogo...</span></div>';
+    }
+
+    const q = (catalogState.q || '').trim();
+    const tipo = catalogState.tipo;
+    const categoria = catalogState.categoria;
+    const sort = catalogState.sort;
+
+    let items = [];
+    let total = 0;
+    let hasMore = false;
+
+    if (tipo === 'live') {
+      let liveAll = getCatalogLiveItems();
+      if (q) {
+        const qL = q.toLowerCase();
+        liveAll = liveAll.filter(it => `${it.titulo} ${it.categoria} ${it.descripcion} ${it.seccion}`.toLowerCase().includes(qL));
+      }
+      liveAll = sortCatalogItemsLocal(liveAll, sort);
+      total = liveAll.length;
+      const start = (catalogState.page - 1) * catalogState.limit;
+      items = liveAll.slice(start, start + catalogState.limit);
+      hasMore = start + items.length < total;
+    } else if (catalogState.apiSupported) {
+      try {
+        const params = new URLSearchParams({
+          mode: 'list',
+          tipo,
+          categoria,
+          q,
+          sort,
+          page: String(catalogState.page),
+          limit: String(catalogState.limit)
+        });
+        const res = await fetch(`/api/catalog-browse?${params.toString()}`);
+        if (res.status === 404 || res.status === 405) {
+          catalogState.apiSupported = false;
+        } else if (res.ok) {
+          const data = await res.json();
+          items = (data.items || []).map(it => normalizeFeedItem(it) || it);
+          total = data.total || 0;
+          hasMore = Boolean(data.hasMore);
+          if (tipo === 'all' && !categoria && q && catalogState.page === 1) {
+            const qL = q.toLowerCase();
+            const liveMatches = getCatalogLiveItems().filter(it => `${it.titulo} ${it.categoria} ${it.descripcion}`.toLowerCase().includes(qL));
+            if (liveMatches.length) {
+              items = [...liveMatches, ...items];
+              total += liveMatches.length;
+            }
+          }
+        }
+      } catch (e) {
+        catalogState.apiSupported = false;
+      }
+    }
+
+    if (!catalogState.apiSupported && tipo !== 'live') {
+      if (!catalogState.overview || !catalogState.overview._localItems) {
+        catalogState.overview = buildLocalCatalogOverview();
+      }
+      let pool = catalogState.overview._localItems || [];
+      if (tipo === 'estrenos') pool = pool.filter(it => it.esEstreno);
+      else if (tipo === 'pelicula' || tipo === 'serie' || tipo === 'anime') pool = pool.filter(it => it.tipo === tipo);
+      if (categoria) pool = pool.filter(it => it.categoria === categoria);
+      if (q) {
+        const qL = q.toLowerCase();
+        pool = pool.filter(it => `${it.titulo} ${it.categoria} ${it.descripcion}`.toLowerCase().includes(qL));
+        if (tipo === 'all' && !categoria) {
+          const liveMatches = getCatalogLiveItems().filter(it => `${it.titulo} ${it.categoria} ${it.descripcion}`.toLowerCase().includes(qL));
+          pool = [...liveMatches, ...pool];
+        }
+      }
+      pool = sortCatalogItemsLocal(pool, sort);
+      total = pool.length;
+      const start = (catalogState.page - 1) * catalogState.limit;
+      items = pool.slice(start, start + catalogState.limit);
+      hasMore = start + items.length < total;
+    }
+
+    if (reqId !== catalogState.reqId) return;
+
+    catalogState.loading = false;
+    catalogState.total = total;
+    catalogState.hasMore = hasMore;
+    if (append) {
+      catalogState.items = catalogState.items.concat(items);
+    } else {
+      catalogState.items = items;
+    }
+
+    const headingLabel = categoria
+      ? categoria
+      : (tipo === 'live' ? 'Canales en Vivo' : (tipo === 'estrenos' ? 'Estrenos y Novedades' : (tipo === 'pelicula' ? 'Películas' : (tipo === 'serie' ? 'Series' : (tipo === 'anime' ? 'Anime' : 'Resultados')))));
+
+    if (!append) {
+      catalogContent.innerHTML = '';
+      const metaBar = document.createElement('div');
+      metaBar.className = 'catalog-grid-meta';
+      metaBar.innerHTML = `
+        <h2 class="catalog-grid-heading">${escapeHTML(headingLabel)}${q ? ` · "${escapeHTML(q)}"` : ''} (${total.toLocaleString('es-PE')})</h2>
+        <button type="button" class="catalog-back-btn">← Ver todas las categorías</button>
+      `;
+      metaBar.querySelector('.catalog-back-btn').addEventListener('click', () => {
+        catalogState.tipo = 'all';
+        catalogState.categoria = '';
+        catalogState.q = '';
+        catalogState.page = 1;
+        catalogState.items = [];
+        if (catalogSearchInput) catalogSearchInput.value = '';
+        if (searchInput) searchInput.value = '';
+        if (mobileSearchInput) mobileSearchInput.value = '';
+        if (btnCatalogSearchClear) btnCatalogSearchClear.style.display = 'none';
+        if (btnClearSearch) btnClearSearch.style.display = 'none';
+        if (btnMobileSearchClear) btnMobileSearchClear.style.display = 'none';
+        renderCatalogFilters();
+        if (catalogView) catalogView.scrollTop = 0;
+        renderCatalogOverview();
+      });
+      catalogContent.appendChild(metaBar);
+
+      if (items.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'catalog-empty';
+        empty.innerHTML = '<p style="font-size:16px;color:#fff;font-weight:700;">Sin resultados</p><p>Prueba con otra categoría o búsqueda.</p>';
+        catalogContent.appendChild(empty);
+        return;
+      }
+
+      const grid = document.createElement('div');
+      grid.className = 'catalog-grid';
+      grid.id = 'catalogGrid';
+      items.forEach((item, idx) => grid.appendChild(createCatalogCardElement(item, idx < 12)));
+      catalogContent.appendChild(grid);
+    } else {
+      const grid = document.getElementById('catalogGrid');
+      if (grid) {
+        items.forEach(item => grid.appendChild(createCatalogCardElement(item)));
+      }
+      const oldMore = document.getElementById('catalogLoadMoreWrap');
+      if (oldMore) oldMore.remove();
+    }
+
+    if (catalogSubtitle) {
+      catalogSubtitle.textContent = `Mostrando ${catalogState.items.length.toLocaleString('es-PE')} de ${total.toLocaleString('es-PE')} en ${headingLabel}`;
+    }
+
+    if (hasMore) {
+      const wrap = document.createElement('div');
+      wrap.className = 'catalog-load-more-wrap';
+      wrap.id = 'catalogLoadMoreWrap';
+      wrap.innerHTML = `
+        <button type="button" class="catalog-load-more-btn">Cargar más (${(total - catalogState.items.length).toLocaleString('es-PE')} restantes)</button>
+      `;
+      wrap.querySelector('button').addEventListener('click', e => {
+        if (catalogState.loading) return;
+        e.currentTarget.disabled = true;
+        e.currentTarget.textContent = 'Cargando...';
+        catalogState.page += 1;
+        fetchAndRenderCatalogGrid(true);
+      });
+      catalogContent.appendChild(wrap);
+    }
+  }
+
+  async function openCatalogView() {
+    if (!catalogView || !catalogContent) return;
+    if (!catalogState.overview) {
+      catalogContent.innerHTML = '<div class="catalog-loading"><div class="spinner"></div><span>Cargando todas las categorías...</span></div>';
+      if (catalogState.apiSupported) {
+        try {
+          const res = await fetch('/api/catalog-browse?mode=overview');
+          if (res.status === 404 || res.status === 405) {
+            catalogState.apiSupported = false;
+          } else if (res.ok) {
+            catalogState.overview = await res.json();
+          }
+        } catch (e) {
+          catalogState.apiSupported = false;
+        }
+      }
+      if (!catalogState.overview) {
+        await ensureDailyEstrenosLoaded();
+        catalogState.overview = buildLocalCatalogOverview();
+      }
+    }
+
+    renderCatalogFilters();
+    if (catalogState.tipo === 'all' && !catalogState.categoria && !catalogState.q.trim()) {
+      renderCatalogOverview();
+    } else {
+      await fetchAndRenderCatalogGrid(false);
+    }
+  }
+
+  // ============================================================
   // BÚSQUEDA UNIVERSAL (CATÁLOGO COMPLETO + TMDB API)
   // ============================================================
   let searchDebounceTimer  = null;
@@ -2528,8 +3131,19 @@
   }
 
   function performGlobalSearch(query) {
-    const currentQueryId = ++activeSearchQueryId;
     const cleanQ = query.trim();
+    if (currentSection === 'catalogo') {
+      catalogState.q = cleanQ;
+      if (catalogSearchInput && catalogSearchInput.value !== query) catalogSearchInput.value = query;
+      if (btnCatalogSearchClear) btnCatalogSearchClear.style.display = cleanQ ? 'block' : 'none';
+      catalogState.page = 1;
+      catalogState.items = [];
+      if (catalogState.tipo === 'all' && !catalogState.categoria && !cleanQ) renderCatalogOverview();
+      else fetchAndRenderCatalogGrid(false);
+      return;
+    }
+
+    const currentQueryId = ++activeSearchQueryId;
 
     if (!cleanQ) { switchSection(currentSection); return; }
 

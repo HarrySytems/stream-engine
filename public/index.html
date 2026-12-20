@@ -57,7 +57,7 @@
   <title>FilmTV - Para ti (Reels, Trailers y Canales)</title>
   <link rel="icon" type="image/svg+xml" href="favicon.svg?v=2.7.2">
   <link rel="shortcut icon" type="image/svg+xml" href="favicon.svg?v=2.7.2">
-  <link rel="stylesheet" href="css/style.css?v=2.7.2">
+  <link rel="stylesheet" href="css/style.css?v=2.7.3">
   <!-- Supabase JS Client v2 CDN -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <!-- HLS.js CDN para canales en vivo -->
@@ -125,6 +125,7 @@
           <button class="mobile-tab-btn" data-seccion="tdt">TDT</button>
           <button class="mobile-tab-btn" data-seccion="free">FREE</button>
           <button class="mobile-tab-btn" data-seccion="tvcable">TV Cable</button>
+          <button class="mobile-tab-btn" data-seccion="catalogo">Catálogo</button>
         </nav>
 
         <button class="mobile-btn-search" id="btnMobileSearch" aria-label="Buscar">
@@ -248,6 +249,16 @@
           <span>TV Cable</span>
         </button>
 
+        <button class="nav-item" data-seccion="catalogo">
+          <svg viewBox="0 0 24 24">
+            <rect x="3" y="3" width="7" height="7" rx="1"></rect>
+            <rect x="14" y="3" width="7" height="7" rx="1"></rect>
+            <rect x="3" y="14" width="7" height="7" rx="1"></rect>
+            <rect x="14" y="14" width="7" height="7" rx="1"></rect>
+          </svg>
+          <span>Catálogo</span>
+        </button>
+
         <div class="sidebar-divider"></div>
       </nav>
 
@@ -261,6 +272,38 @@
     <main class="feed-container" id="feedContainer">
       <!-- Reel cards renderizados dinámicamente -->
     </main>
+
+    <!-- 2.2 Full Catalog Directory View (Categorías completas) -->
+    <section class="catalog-view" id="catalogView" style="display: none;" aria-label="Catálogo completo">
+      <div class="catalog-inner">
+        <header class="catalog-header">
+          <div class="catalog-header-top">
+            <div>
+              <h1 class="catalog-title">Catálogo</h1>
+              <p class="catalog-subtitle" id="catalogSubtitle">Todas las categorías completas</p>
+            </div>
+            <div class="catalog-controls">
+              <select id="catalogSortSelect" class="catalog-sort-select" aria-label="Ordenar catálogo">
+                <option value="recent">Más recientes</option>
+                <option value="rating">Mejor valorados</option>
+                <option value="az">A – Z</option>
+              </select>
+            </div>
+          </div>
+          <div class="catalog-search-row">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2">
+              <circle cx="11" cy="11" r="8"></circle>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+            </svg>
+            <input type="text" id="catalogSearchInput" placeholder="Buscar película, serie, anime o canal..." autocomplete="off">
+            <button type="button" id="btnCatalogSearchClear" class="catalog-search-clear" style="display:none;" aria-label="Limpiar búsqueda">✕</button>
+          </div>
+        </header>
+
+        <div class="catalog-filters" id="catalogFilters"></div>
+        <div class="catalog-content" id="catalogContent"></div>
+      </div>
+    </section>
 
     <!-- 2.5 Cinema Full Video Player (In-App Widescreen Player) -->
     <section class="full-player-overlay" id="fullPlayerOverlay" style="display: none;">
@@ -374,8 +417,8 @@
   </div>
 
   <!-- Scripts -->
-  <script src="js/data.js?v=2.7.2"></script>
-  <script src="js/supabase-client.js?v=2.7.2"></script>
-  <script src="js/app.js?v=2.7.2"></script>
+  <script src="js/data.js?v=2.7.3"></script>
+  <script src="js/supabase-client.js?v=2.7.3"></script>
+  <script src="js/app.js?v=2.7.3"></script>
 </body>
 </html>
