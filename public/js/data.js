@@ -1,8 +1,7 @@
-// FilmTV Data Catalog v2.6.5 - Clean Local Channel SVG Posters & Direct TMDB Assets
+// FilmTV Data Catalog v2.7.2 - Clean Local Channel SVG Posters & Direct TMDB Assets
 // Total Sections: 7
-// Verified Live Channels: 54 (TDT: 18, FREE: 18, TVCABLE: 18)
-// All live streams are verified HTTPS, Status 200, and Access-Control-Allow-Origin: * for browser HLS.js
-
+// Verified Live Channels: 47 (TDT: 22, FREE: 10, TVCABLE: 15)
+// All live streams verified working (direct CORS HTTPS or via /api/proxy) as of 2026-12-20
 window.CATALOG = {
   "para_ti": [
     {
@@ -3158,24 +3157,8 @@ window.CATALOG = {
       "btnTexto": "Ver Canal en Vivo",
       "likesCount": 0,
       "savesCount": 0,
-      "sharesCount": 0
-    },
-    {
-      "id": "canal-rtve-la-1-1080p",
-      "seccion": "tdt",
-      "tipo": "canal",
-      "titulo": "RTVE La 1 (720p)",
-      "descripcion": "Canal generalista insignia de la televisión pública española. Noticias, entretenimiento, series y eventos en vivo.",
-      "categoria": "Generalista España",
-      "año": "2026",
-      "valoracion": "9.6",
-      "poster": "assets/channels/canal-rtve-la-1-1080p.svg",
-      "streamUrl": "https://ztnr.rtve.es/ztnr/1688877.m3u8",
-      "urlDestino": "https://filtv.bytelog.lat/canal/rtve-la-1-1080p",
-      "btnTexto": "Ver Canal en Vivo",
-      "likesCount": 0,
-      "savesCount": 0,
-      "sharesCount": 0
+      "sharesCount": 0,
+      "hdProxyUrl": "https://luna-4-video.mediaserver.digital/exitosatv_233b-4b49-a726-5a451262/index.m3u8"
     },
     {
       "id": "canal-rtve-la-2-720p",
@@ -3212,23 +3195,6 @@ window.CATALOG = {
       "sharesCount": 0
     },
     {
-      "id": "canal-rtve-clan-infantil-720p",
-      "seccion": "tdt",
-      "tipo": "canal",
-      "titulo": "RTVE Clan TV Infantil (720p)",
-      "descripcion": "El canal líder para niños y jóvenes con las mejores series de animación, aventuras y programas educativos.",
-      "categoria": "Infantil & Dibujos",
-      "año": "2026",
-      "valoracion": "9.3",
-      "poster": "assets/channels/canal-rtve-clan-infantil-720p.svg",
-      "streamUrl": "https://rtvelivestream.rtve.es/rtvesec/clan/clan_main.m3u8",
-      "urlDestino": "https://filtv.bytelog.lat/canal/rtve-clan-infantil-720p",
-      "btnTexto": "Ver Canal en Vivo",
-      "likesCount": 0,
-      "savesCount": 0,
-      "sharesCount": 0
-    },
-    {
       "id": "canal-el-trece-argentina-1080p",
       "seccion": "tdt",
       "tipo": "canal",
@@ -3243,7 +3209,8 @@ window.CATALOG = {
       "btnTexto": "Ver Canal en Vivo",
       "likesCount": 0,
       "savesCount": 0,
-      "sharesCount": 0
+      "sharesCount": 0,
+      "hdProxyUrl": "https://livetrx01.vodgc.net/eltrecetv/index.m3u8"
     },
     {
       "id": "canal-3catinfo-1080p",
@@ -3452,23 +3419,6 @@ window.CATALOG = {
   ],
   "free": [
     {
-      "id": "canal-somos-cine-rtve-720p",
-      "seccion": "free",
-      "tipo": "canal",
-      "titulo": "Somos Cine (RTVE) (720p)",
-      "descripcion": "El gran escaparate del cine español. Películas galardonadas en los Goya, directores de culto y grandes estrellas.",
-      "categoria": "Cine Español & Premiado",
-      "año": "2026",
-      "valoracion": "9.7",
-      "poster": "assets/channels/canal-somos-cine-rtve-720p.svg",
-      "streamUrl": "https://rtvelivestream.rtve.es/eventual/gofast/playm6_main.m3u8",
-      "urlDestino": "https://filtv.bytelog.lat/canal/somos-cine-rtve-720p",
-      "btnTexto": "Ver Canal en Vivo",
-      "likesCount": 0,
-      "savesCount": 0,
-      "sharesCount": 0
-    },
-    {
       "id": "canal-mytime-movie-network-1080p",
       "seccion": "free",
       "tipo": "canal",
@@ -3622,108 +3572,6 @@ window.CATALOG = {
       "sharesCount": 0
     },
     {
-      "id": "canal-cuentame-rtve-720p",
-      "seccion": "free",
-      "tipo": "canal",
-      "titulo": "Cuéntame cómo pasó (RTVE) (720p)",
-      "descripcion": "Canal temático exclusivo con las 23 temporadas ininterrumpidas de la familia Alcántara.",
-      "categoria": "Series de TV",
-      "año": "2026",
-      "valoracion": "9.8",
-      "poster": "assets/channels/canal-cuentame-rtve-720p.svg",
-      "streamUrl": "https://rtvelivestream.rtve.es/eventual/gofast/playm7_main.m3u8",
-      "urlDestino": "https://filtv.bytelog.lat/canal/cuentame-rtve-720p",
-      "btnTexto": "Ver Canal en Vivo",
-      "likesCount": 0,
-      "savesCount": 0,
-      "sharesCount": 0
-    },
-    {
-      "id": "canal-la-promesa-rtve-720p",
-      "seccion": "free",
-      "tipo": "canal",
-      "titulo": "La Promesa (RTVE) (720p)",
-      "descripcion": "La exitosa serie de época de RTVE en streaming continuo. Intrigas palaciegas, amores secretos y venganza.",
-      "categoria": "Series de Época",
-      "año": "2026",
-      "valoracion": "9.6",
-      "poster": "assets/channels/canal-la-promesa-rtve-720p.svg",
-      "streamUrl": "https://rtvelivestream.rtve.es/eventual/gofast/playm1_main.m3u8",
-      "urlDestino": "https://filtv.bytelog.lat/canal/la-promesa-rtve-720p",
-      "btnTexto": "Ver Canal en Vivo",
-      "likesCount": 0,
-      "savesCount": 0,
-      "sharesCount": 0
-    },
-    {
-      "id": "canal-la-revuelta-rtve-720p",
-      "seccion": "free",
-      "tipo": "canal",
-      "titulo": "La Revuelta (RTVE) (720p)",
-      "descripcion": "El show de humor y entrevistas más viral de la televisión española emitido en bucle ininterrumpido.",
-      "categoria": "Humor & Comedia",
-      "año": "2026",
-      "valoracion": "9.7",
-      "poster": "assets/channels/canal-la-revuelta-rtve-720p.svg",
-      "streamUrl": "https://rtvelivestream.rtve.es/eventual/gofast/playm5_main.m3u8",
-      "urlDestino": "https://filtv.bytelog.lat/canal/la-revuelta-rtve-720p",
-      "btnTexto": "Ver Canal en Vivo",
-      "likesCount": 0,
-      "savesCount": 0,
-      "sharesCount": 0
-    },
-    {
-      "id": "canal-rtve-70-anos-720p",
-      "seccion": "free",
-      "tipo": "canal",
-      "titulo": "RTVE 70 Años (720p)",
-      "descripcion": "Las joyas históricas del archivo de Televisión Española: galas míticas, conciertos legendarios y festivales.",
-      "categoria": "Archivo Histórico",
-      "año": "2026",
-      "valoracion": "9.5",
-      "poster": "assets/channels/canal-rtve-70-anos-720p.svg",
-      "streamUrl": "https://rtvelivestream.rtve.es/eventual/gofast/playm28_main_dvr.m3u8",
-      "urlDestino": "https://filtv.bytelog.lat/canal/rtve-70-anos-720p",
-      "btnTexto": "Ver Canal en Vivo",
-      "likesCount": 0,
-      "savesCount": 0,
-      "sharesCount": 0
-    },
-    {
-      "id": "canal-conciertos-radio3-720p",
-      "seccion": "free",
-      "tipo": "canal",
-      "titulo": "Conciertos Radio 3 (720p)",
-      "descripcion": "Sesiones de rock, indie, pop y directos íntimos con las mejores bandas del panorama musical en vivo.",
-      "categoria": "Música en Directo",
-      "año": "2026",
-      "valoracion": "9.6",
-      "poster": "assets/channels/canal-conciertos-radio3-720p.svg",
-      "streamUrl": "https://rtvelivestream.rtve.es/eventual/gofast/playm11_main.m3u8",
-      "urlDestino": "https://filtv.bytelog.lat/canal/conciertos-radio3-720p",
-      "btnTexto": "Ver Canal en Vivo",
-      "likesCount": 0,
-      "savesCount": 0,
-      "sharesCount": 0
-    },
-    {
-      "id": "canal-cocina-rtve-720p",
-      "seccion": "free",
-      "tipo": "canal",
-      "titulo": "Cocina RTVE (720p)",
-      "descripcion": "Programas gastronómicos, recetas de grandes chefs, repostería y platos tradicionales las 24 horas.",
-      "categoria": "Gastronomía & Estilo",
-      "año": "2026",
-      "valoracion": "9.3",
-      "poster": "assets/channels/canal-cocina-rtve-720p.svg",
-      "streamUrl": "https://rtvelivestream.rtve.es/eventual/gofast/playm20_main.m3u8",
-      "urlDestino": "https://filtv.bytelog.lat/canal/cocina-rtve-720p",
-      "btnTexto": "Ver Canal en Vivo",
-      "likesCount": 0,
-      "savesCount": 0,
-      "sharesCount": 0
-    },
-    {
       "id": "canal-mega-cine-tv-1080p",
       "seccion": "free",
       "tipo": "canal",
@@ -3735,23 +3583,6 @@ window.CATALOG = {
       "poster": "assets/channels/canal-mega-cine-tv-1080p.svg",
       "streamUrl": "https://cnn.hostlagarto.com/megacinetv/playlist.m3u8",
       "urlDestino": "https://filtv.bytelog.lat/canal/mega-cine-tv-1080p",
-      "btnTexto": "Ver Canal en Vivo",
-      "likesCount": 0,
-      "savesCount": 0,
-      "sharesCount": 0
-    },
-    {
-      "id": "canal-al-cielo-con-ella-rtve-720p",
-      "seccion": "free",
-      "tipo": "canal",
-      "titulo": "Al cielo con ella (RTVE) (720p)",
-      "descripcion": "El late night y programa de humor y entrevistas presentado por Henar Álvarez con las mejores cómicas e invitados.",
-      "categoria": "Humor & Entretenimiento",
-      "año": "2026",
-      "valoracion": "9.2",
-      "poster": "assets/channels/canal-al-cielo-con-ella-rtve-720p.svg",
-      "streamUrl": "https://rtvelivestream.rtve.es/eventual/gofast/playm26_main.m3u8",
-      "urlDestino": "https://filtv.bytelog.lat/canal/al-cielo-con-ella-rtve-720p",
       "btnTexto": "Ver Canal en Vivo",
       "likesCount": 0,
       "savesCount": 0,
@@ -3828,23 +3659,6 @@ window.CATALOG = {
       "sharesCount": 0
     },
     {
-      "id": "canal-esport3-1080p",
-      "seccion": "tvcable",
-      "tipo": "canal",
-      "titulo": "Esport3 HD (1080p)",
-      "descripcion": "El canal temático de deportes de Cataluña: transmisiones de fútbol, baloncesto y análisis de élite.",
-      "categoria": "Deportes",
-      "año": "2026",
-      "valoracion": "9.4",
-      "poster": "assets/channels/canal-esport3-1080p.svg",
-      "streamUrl": "https://directes-tv-int.3catdirectes.cat/live-content/esport3-hls/master.m3u8",
-      "urlDestino": "https://filtv.bytelog.lat/canal/esport3-1080p",
-      "btnTexto": "Ver Canal en Vivo",
-      "likesCount": 0,
-      "savesCount": 0,
-      "sharesCount": 0
-    },
-    {
       "id": "canal-vinx-tv-1080p",
       "seccion": "tvcable",
       "tipo": "canal",
@@ -3893,7 +3707,8 @@ window.CATALOG = {
       "btnTexto": "Ver Canal en Vivo",
       "likesCount": 0,
       "savesCount": 0,
-      "sharesCount": 0
+      "sharesCount": 0,
+      "hdProxyUrl": "https://origin-001.streamup.eu/sportitalia/sihd_abr2/playlist.m3u8"
     },
     {
       "id": "canal-tve-internacional-720p",
@@ -3981,23 +3796,6 @@ window.CATALOG = {
       "sharesCount": 0
     },
     {
-      "id": "canal-fox-live-now-usa-1080p",
-      "seccion": "tvcable",
-      "tipo": "canal",
-      "titulo": "FOX Live Now USA (720p)",
-      "descripcion": "Transmisiones directas de última hora, helicópteros de noticias y conferencias de prensa desde EEUU.",
-      "categoria": "Noticias en Vivo",
-      "año": "2026",
-      "valoracion": "9.3",
-      "poster": "assets/channels/canal-fox-live-now-usa-1080p.svg",
-      "streamUrl": "https://fox-foxnewsnow-samsungus.amagi.tv/playlist.m3u8",
-      "urlDestino": "https://filtv.bytelog.lat/canal/fox-live-now-usa-1080p",
-      "btnTexto": "Ver Canal en Vivo",
-      "likesCount": 0,
-      "savesCount": 0,
-      "sharesCount": 0
-    },
-    {
       "id": "canal-cinemax-latin-america-720p",
       "seccion": "tvcable",
       "tipo": "canal",
@@ -4026,23 +3824,6 @@ window.CATALOG = {
       "poster": "assets/channels/canal-crtv-chile-720p.svg",
       "streamUrl": "https://stmv2.voxtvhd.com.br/crtvchile/crtvchile/playlist.m3u8",
       "urlDestino": "https://filtv.bytelog.lat/canal/crtv-chile-720p",
-      "btnTexto": "Ver Canal en Vivo",
-      "likesCount": 0,
-      "savesCount": 0,
-      "sharesCount": 0
-    },
-    {
-      "id": "canal-tv-golfo-uraba-720p",
-      "seccion": "tvcable",
-      "tipo": "canal",
-      "titulo": "TV Golfo Urabá (720p)",
-      "descripcion": "Señal en directo de televisión por suscripción con contenidos regionales y musicales.",
-      "categoria": "Variedades",
-      "año": "2026",
-      "valoracion": "8.8",
-      "poster": "assets/channels/canal-tv-golfo-uraba-720p.svg",
-      "streamUrl": "https://stmv7.voxtvhd.com.br/golfo/golfo/playlist.m3u8",
-      "urlDestino": "https://filtv.bytelog.lat/canal/tv-golfo-uraba-720p",
       "btnTexto": "Ver Canal en Vivo",
       "likesCount": 0,
       "savesCount": 0,

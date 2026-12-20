@@ -176,8 +176,6 @@
   window.addEventListener('resize', updateViewportHeight);
   window.addEventListener('orientationchange', () => setTimeout(updateViewportHeight, 200));
 
-  const userLikes = new Set(JSON.parse(localStorage.getItem('filmtv_likes') || '[]'));
-
   // Historial persistente multi-día para mostrar todo el catálogo sin repetir videos
   const WATCHED_STORAGE_KEY = 'filmtv_watched_v2';
   const WATCHED_SESSION_KEY = 'filmtv_watched_session';
@@ -1056,8 +1054,6 @@
   }
 
   function createReelElement(item, index) {
-    const isLiked      = userLikes.has(item.id);
-    const likesDisplay = isLiked ? 1 : 0;
     const isLive       = isLiveItem(item);
     const hasTrailer   = Boolean(item.trailerKey);
     const estrenoInfo  = getEstrenoTagInfo(item);
@@ -1136,14 +1132,8 @@
           </div>
         </div>
 
-        <!-- Barra lateral de acciones: Solo Likes y Comentarios (Sin botón de compartir) -->
+        <!-- Barra lateral de acciones: Solo Comentarios -->
         <div class="action-bar">
-          <div class="action-btn-item">
-            <button class="action-circle-btn btn-like ${isLiked ? 'liked' : ''}" data-id="${item.id}" aria-label="Me gusta">
-              <svg viewBox="0 0 24 24"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
-            </button>
-            <span class="action-count count-likes">${likesDisplay}</span>
-          </div>
           <div class="action-btn-item">
             <button class="action-circle-btn btn-comments ${isLive ? 'comments-disabled-btn' : ''}" data-id="${item.id}" data-islive="${isLive}" aria-label="Comentarios">
               <svg viewBox="0 0 24 24"><path d="M21.99 4c0-1.1-.89-2-1.99-2H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h14l4 4-.01-18zM18 14H6v-2h12v2zm0-3H6V9h12v2zm0-3H6V6h12v2z"/></svg>
@@ -1178,25 +1168,6 @@
       };
       watchBtn.addEventListener('click',    handleOpen);
       watchBtn.addEventListener('touchend', handleOpen, { passive: false });
-    }
-
-    // Like
-    const likeBtn = reel.querySelector('.btn-like');
-    if (likeBtn) {
-      likeBtn.addEventListener('click', () => {
-        const movieId   = likeBtn.dataset.id;
-        const countSpan = likeBtn.closest('.action-btn-item').querySelector('.count-likes');
-        if (userLikes.has(movieId)) {
-          userLikes.delete(movieId);
-          likeBtn.classList.remove('liked');
-          countSpan.textContent = '0';
-        } else {
-          userLikes.add(movieId);
-          likeBtn.classList.add('liked');
-          countSpan.textContent = '1';
-        }
-        localStorage.setItem('filmtv_likes', JSON.stringify([...userLikes]));
-      });
     }
 
     // Botón de sonido
@@ -1408,6 +1379,11 @@
    */
   function _stopAllMedia() {
     clearAllUnmuteTimers();
+    if (scrollDebounceTimer) {
+      clearTimeout(scrollDebounceTimer);
+      scrollDebounceTimer = null;
+    }
+    currentMountedId = null;
 
     if (currentHlsInstance) {
       try { currentHlsInstance.destroy(); } catch (e) {}
@@ -1552,8 +1528,9 @@
       }
     });
 
-    // 2. Si ya está montado exactamente este item, solo verificar reproducción y audio
-    if (currentMountedId === item.id) {
+    // 2. Si ya está montado exactamente este item y su reproductor existe en el DOM, solo verificar reproducción y audio
+    const hasActivePlayer = Boolean(container.querySelector('video, iframe'));
+    if (currentMountedId === item.id && hasActivePlayer) {
       _applyAudioToContainer(container, isGlobalMuted);
       const existingVideo = container.querySelector('video');
       if (existingVideo && existingVideo.paused) existingVideo.play().catch(() => {});
@@ -1599,7 +1576,6 @@
       video.autoplay    = true;
       video.muted       = isGlobalMuted;
       video.volume      = 1.0;
-      video.loop        = true;
       video.className   = 'video-stream-el';
       container.appendChild(video);
 
@@ -1627,15 +1603,17 @@
           currentHlsInstance = null;
         }
         if (window.Hls && Hls.isSupported() && (cand.url.includes('.m3u8') || cand.isProxy)) {
-          currentHlsInstance = new Hls(HLS_FAST_CONFIG);
-          currentHlsInstance.loadSource(cand.url);
-          currentHlsInstance.attachMedia(video);
-          currentHlsInstance.on(Hls.Events.MANIFEST_PARSED, (_, data) => {
+          const hls = new Hls(HLS_FAST_CONFIG);
+          currentHlsInstance = hls;
+          hls.loadSource(cand.url);
+          hls.attachMedia(video);
+          hls.on(Hls.Events.MANIFEST_PARSED, (_, data) => {
+            if (currentHlsInstance !== hls) return;
             const bestIdx = pickHighestHlsLevelIndex(data.levels);
             if (bestIdx >= 0) {
-              currentHlsInstance.startLevel = bestIdx;
-              currentHlsInstance.currentLevel = bestIdx;
-              currentHlsInstance.nextLevel = bestIdx;
+              hls.startLevel = bestIdx;
+              hls.currentLevel = bestIdx;
+              hls.nextLevel = bestIdx;
             }
             const playPromise = video.play();
             if (playPromise !== undefined) {
@@ -1645,8 +1623,8 @@
               });
             }
           });
-          currentHlsInstance.on(Hls.Events.ERROR, (_, data) => {
-            if (!data.fatal) return;
+          hls.on(Hls.Events.ERROR, (_, data) => {
+            if (currentHlsInstance !== hls || !data.fatal) return;
             if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
               if (cand.isProxy && data.response && (data.response.code === 404 || data.response.code === 405)) {
                 proxyApiSupported = false;
@@ -1659,18 +1637,22 @@
               }
               if (feedNetworkRetries < 2) {
                 feedNetworkRetries++;
-                currentHlsInstance.startLoad();
+                hls.startLoad();
                 return;
               }
             } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR && feedNetworkRetries < 2) {
               feedNetworkRetries++;
-              currentHlsInstance.recoverMediaError();
+              hls.recoverMediaError();
               return;
             }
             if (connectingPill.parentNode) connectingPill.remove();
-            try { currentHlsInstance.destroy(); } catch (e) {}
+            try { hls.destroy(); } catch (e) {}
+            if (currentHlsInstance === hls) currentHlsInstance = null;
           });
         } else {
+          video.addEventListener('error', () => {
+            if (connectingPill.parentNode) connectingPill.remove();
+          });
           video.src = cand.url;
           const playPromise = video.play();
           if (playPromise !== undefined) {
@@ -2574,6 +2556,7 @@
     }
 
     if (localMatches.length > 0) {
+      activeFeedIds = new Set(localMatches.map(it => it.id));
       currentFeed = [...localMatches];
       feedContainer.scrollTop = 0;
       currentActiveIndex = 0;
@@ -2637,15 +2620,19 @@
 
           if (currentQueryId !== activeSearchQueryId) return;
 
-          const combined = [...localMatches];
-          mappedTmdbItems.forEach(tmdbItem => {
-            if (!seenIds.has(tmdbItem.id)) {
-              seenIds.add(tmdbItem.id);
-              combined.push(tmdbItem);
-            }
-          });
+          const newTmdbItems = mappedTmdbItems.filter(tmdbItem => !seenIds.has(tmdbItem.id));
+          newTmdbItems.forEach(tmdbItem => seenIds.add(tmdbItem.id));
 
-          currentFeed = combined;
+          if (localMatches.length > 0) {
+            // Mantener montado el reproductor local activo (p. ej. canales en vivo) sin destruir ni reiniciar el video
+            if (newTmdbItems.length > 0) {
+              appendItemsToDom(newTmdbItems);
+            }
+            return;
+          }
+
+          activeFeedIds = new Set(newTmdbItems.map(it => it.id));
+          currentFeed = [...newTmdbItems];
           feedContainer.scrollTop = 0;
           currentActiveIndex = 0;
 

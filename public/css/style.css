@@ -789,15 +789,6 @@ body:has(.comments-panel.collapsed) .desktop-floating-nav {
   transition: fill 0.2s, transform 0.2s;
 }
 
-.action-circle-btn.liked {
-  color: var(--accent-red);
-}
-
-.action-circle-btn.liked svg {
-  fill: var(--accent-red);
-  transform: scale(1.15);
-}
-
 .action-count {
   font-size: 12px;
   font-weight: 700;
