@@ -3109,6 +3109,24 @@ window.CATALOG = {
       "sharesCount": 0
     },
     {
+      "id": "canal-panamericana-tv-1080p",
+      "seccion": "tdt",
+      "tipo": "canal",
+      "titulo": "Panamericana TV HD (1080p)",
+      "descripcion": "Señal nacional TDT de Panamericana Televisión (Pantel, Canal 5) de Perú en Full HD 1080p. Noticias 24 Horas, entretenimiento, magacines y clásicos.",
+      "categoria": "Generalista Perú",
+      "año": "2026",
+      "valoracion": "9.5",
+      "poster": "assets/channels/canal-panamericana-tv-1080p.svg",
+      "streamUrl": "http://45.171.108.253:8888/PANAMERICANA/index.m3u8",
+      "hdProxyUrl": "http://190.93.224.42/PANAMERICANA/index.m3u8",
+      "urlDestino": "https://filtv.bytelog.lat/canal/panamericana-tv-1080p",
+      "btnTexto": "Ver Canal en Vivo",
+      "likesCount": 0,
+      "savesCount": 0,
+      "sharesCount": 0
+    },
+    {
       "id": "canal-tv-peru-noticias-1080p",
       "seccion": "tdt",
       "tipo": "canal",
