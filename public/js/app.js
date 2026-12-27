@@ -36,6 +36,55 @@
   let dailyEstrenosCache = { date: '', updatedAt: '', loaded: false, items: [] };
   let dailyEstrenosPromise = null;
   let activeFeedIds      = new Set();
+  let activeFeedTitles   = new Set();
+  let activeFeedTrailerKeys = new Set();
+  let posterFallbackQueue = [];
+  let pendingTargetIndex = null;
+  let lastScrollIntentAt = 0;
+
+  function normFeedTitleKey(itemOrTitle) {
+    const raw = typeof itemOrTitle === 'string' ? itemOrTitle : (itemOrTitle && itemOrTitle.titulo) || '';
+    return String(raw)
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9\u3040-\u30ff\u4e00-\u9faf\uac00-\ud7af]+/g, ' ')
+      .trim();
+  }
+
+  function hasPlayableTrailer(item) {
+    if (!item || isLiveItem(item)) return true;
+    const key = String(item.trailerKey || item.youtubeId || '').trim();
+    return Boolean(key && !failedTrailerKeys.has(key));
+  }
+
+  function resetFeedDedupSets() {
+    activeFeedIds = new Set();
+    activeFeedTitles = new Set();
+    activeFeedTrailerKeys = new Set();
+    posterFallbackQueue = [];
+  }
+
+  function isDuplicateInActiveFeed(item) {
+    if (!item || !item.id) return true;
+    if (isLiveItem(item)) return false;
+    if (activeFeedIds.has(item.id)) return true;
+    const tKey = normFeedTitleKey(item);
+    if (tKey && activeFeedTitles.has(tKey)) return true;
+    const tr = String(item.trailerKey || '').trim();
+    if (tr && activeFeedTrailerKeys.has(tr)) return true;
+    return false;
+  }
+
+  function registerInActiveFeed(item) {
+    if (!item || !item.id) return;
+    activeFeedIds.add(item.id);
+    if (!isLiveItem(item)) {
+      activeFeedTitles.add(normFeedTitleKey(item));
+      const tr = String(item.trailerKey || '').trim();
+      if (tr) activeFeedTrailerKeys.add(tr);
+    }
+  }
 
   const TMDB_API_KEY = window.TMDB_API_KEY || '04c35731a5ee918f014970082a0088b1';
 
@@ -207,7 +256,7 @@
   const WATCHED_SESSION_KEY = 'filmtv_watched_session';
   const DAILY_SYNC_KEY      = 'filmtv_daily_sync_v1';
   const TMDB_CURSOR_KEY     = 'filmtv_tmdb_cursors_v1';
-  const MAX_WATCHED_HISTORY = 4000;
+  const MAX_WATCHED_HISTORY = 20000;
 
   function getTodayKey() {
     return new Date().toISOString().slice(0, 10);
@@ -541,19 +590,22 @@
     return current;
   }
 
-  async function fetchServerReelsBatch(sectionKey, excludeSet, limit) {
+  async function fetchServerReelsBatch(sectionKey, excludeSet, limit, onlyWithTrailer) {
     if (!reelsApiSupported || isLiveItem({ seccion: sectionKey })) return [];
     if (sectionKey === 'tdt' || sectionKey === 'free' || sectionKey === 'tvcable') return [];
     try {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 3500);
+      const timer = setTimeout(() => controller.abort(), 4500);
       const res = await fetch('/api/reels-feed', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           section: sectionKey,
-          exclude: [...excludeSet].slice(-2500),
-          limit: limit || 28,
+          exclude: [...excludeSet],
+          excludeTitles: [...activeFeedTitles],
+          excludeTrailers: [...activeFeedTrailerKeys, ...failedTrailerKeys],
+          onlyWithTrailer: Boolean(onlyWithTrailer),
+          limit: limit || 40,
           daySeed: getTodayKey()
         }),
         signal: controller.signal
@@ -576,63 +628,92 @@
   }
 
   async function fetchTmdbDiscoverBatch(sectionKey, excludeSet, limit) {
-    const page = getAndAdvanceTmdbPage(sectionKey);
     const todayUtc = getTodayKey();
-    const endpoints = [];
+    const playableOut = [];
+    const seenBatchTitles = new Set([...activeFeedTitles]);
+    const seenBatchTrailers = new Set([...activeFeedTrailerKeys, ...failedTrailerKeys]);
+    const maxAttempts = 2;
 
-    if (sectionKey === 'peliculas') {
-      if (page <= 3) endpoints.push({ url: `https://api.themoviedb.org/3/movie/now_playing?api_key=${TMDB_API_KEY}&language=es-MX&page=${page}`, mediaType: 'movie', forcedEstreno: true });
-      endpoints.push({ url: `https://api.themoviedb.org/3/discover/movie?api_key=${TMDB_API_KEY}&language=es-MX&sort_by=popularity.desc&include_adult=false&release_date.lte=${todayUtc}&vote_count.gte=15&page=${page}`, mediaType: 'movie', forcedEstreno: false });
-    } else if (sectionKey === 'series') {
-      if (page <= 3) endpoints.push({ url: `https://api.themoviedb.org/3/tv/on_the_air?api_key=${TMDB_API_KEY}&language=es-MX&page=${page}`, mediaType: 'tv', forcedEstreno: true });
-      endpoints.push({ url: `https://api.themoviedb.org/3/discover/tv?api_key=${TMDB_API_KEY}&language=es-MX&sort_by=popularity.desc&include_adult=false&without_genres=16&first_air_date.lte=${todayUtc}&vote_count.gte=10&page=${page}`, mediaType: 'tv', forcedEstreno: false });
-    } else if (sectionKey === 'anime') {
-      endpoints.push({ url: `https://api.themoviedb.org/3/discover/tv?api_key=${TMDB_API_KEY}&language=es-MX&with_genres=16&with_original_language=ja&sort_by=popularity.desc&first_air_date.lte=${todayUtc}&page=${page}`, mediaType: 'anime', forcedEstreno: false });
-      if (page <= 4) endpoints.push({ url: `https://api.themoviedb.org/3/discover/tv?api_key=${TMDB_API_KEY}&language=es-MX&with_genres=16&with_original_language=ja&sort_by=first_air_date.desc&first_air_date.lte=${todayUtc}&vote_count.gte=3&page=${page}`, mediaType: 'anime', forcedEstreno: true });
-    } else {
-      if (page <= 2) endpoints.push({ url: `https://api.themoviedb.org/3/trending/all/day?api_key=${TMDB_API_KEY}&language=es-MX&page=${page}`, mediaType: 'multi', forcedEstreno: false });
-      endpoints.push({ url: `https://api.themoviedb.org/3/discover/movie?api_key=${TMDB_API_KEY}&language=es-MX&sort_by=popularity.desc&release_date.lte=${todayUtc}&vote_count.gte=25&page=${page}`, mediaType: 'movie', forcedEstreno: false });
-      endpoints.push({ url: `https://api.themoviedb.org/3/discover/tv?api_key=${TMDB_API_KEY}&language=es-MX&sort_by=popularity.desc&first_air_date.lte=${todayUtc}&vote_count.gte=15&page=${page}`, mediaType: 'tv', forcedEstreno: false });
+    for (let attempt = 0; attempt < maxAttempts && playableOut.length < Math.min(limit || 18, 18); attempt++) {
+      const page = getAndAdvanceTmdbPage(sectionKey);
+      const endpoints = [];
+
+      if (sectionKey === 'peliculas') {
+        if (page <= 3) endpoints.push({ url: `https://api.themoviedb.org/3/movie/now_playing?api_key=${TMDB_API_KEY}&language=es-MX&page=${page}`, mediaType: 'movie', forcedEstreno: true });
+        endpoints.push({ url: `https://api.themoviedb.org/3/discover/movie?api_key=${TMDB_API_KEY}&language=es-MX&sort_by=popularity.desc&include_adult=false&release_date.lte=${todayUtc}&vote_count.gte=15&page=${page}`, mediaType: 'movie', forcedEstreno: false });
+      } else if (sectionKey === 'series') {
+        if (page <= 3) endpoints.push({ url: `https://api.themoviedb.org/3/tv/on_the_air?api_key=${TMDB_API_KEY}&language=es-MX&page=${page}`, mediaType: 'tv', forcedEstreno: true });
+        endpoints.push({ url: `https://api.themoviedb.org/3/discover/tv?api_key=${TMDB_API_KEY}&language=es-MX&sort_by=popularity.desc&include_adult=false&without_genres=16&first_air_date.lte=${todayUtc}&vote_count.gte=10&page=${page}`, mediaType: 'tv', forcedEstreno: false });
+      } else if (sectionKey === 'anime') {
+        endpoints.push({ url: `https://api.themoviedb.org/3/discover/tv?api_key=${TMDB_API_KEY}&language=es-MX&with_genres=16&with_original_language=ja&sort_by=popularity.desc&first_air_date.lte=${todayUtc}&page=${page}`, mediaType: 'anime', forcedEstreno: false });
+        if (page <= 4) endpoints.push({ url: `https://api.themoviedb.org/3/discover/tv?api_key=${TMDB_API_KEY}&language=es-MX&with_genres=16&with_original_language=ja&sort_by=first_air_date.desc&first_air_date.lte=${todayUtc}&vote_count.gte=3&page=${page}`, mediaType: 'anime', forcedEstreno: true });
+      } else {
+        if (page <= 2) endpoints.push({ url: `https://api.themoviedb.org/3/trending/all/day?api_key=${TMDB_API_KEY}&language=es-MX&page=${page}`, mediaType: 'multi', forcedEstreno: false });
+        endpoints.push({ url: `https://api.themoviedb.org/3/discover/movie?api_key=${TMDB_API_KEY}&language=es-MX&sort_by=popularity.desc&release_date.lte=${todayUtc}&vote_count.gte=25&page=${page}`, mediaType: 'movie', forcedEstreno: false });
+        endpoints.push({ url: `https://api.themoviedb.org/3/discover/tv?api_key=${TMDB_API_KEY}&language=es-MX&sort_by=popularity.desc&first_air_date.lte=${todayUtc}&vote_count.gte=15&page=${page}`, mediaType: 'tv', forcedEstreno: false });
+      }
+
+      const rawCandidates = [];
+      const seenCandIds = new Set();
+      await Promise.all(endpoints.map(async ep => {
+        try {
+          const res = await fetch(ep.url);
+          if (!res.ok) return;
+          const data = await res.json();
+          (data.results || []).forEach(r => {
+            if (!r || !r.poster_path) return;
+            const mType = ep.mediaType === 'multi' ? (r.media_type === 'tv' ? 'tv' : (r.media_type === 'movie' ? 'movie' : '')) : ep.mediaType;
+            if (!mType) return;
+            const isAnimeItem = mType === 'anime' || (mType === 'tv' && Array.isArray(r.genre_ids) && r.genre_ids.includes(16) && r.original_language === 'ja');
+            const prefix = isAnimeItem ? 'anime' : (mType === 'tv' ? 'serie' : 'movie');
+            const id = `${prefix}-${r.id}`;
+            if (excludeSet.has(id) || activeFeedIds.has(id) || seenCandIds.has(id)) return;
+            seenCandIds.add(id);
+            const rel = r.release_date || r.first_air_date || '';
+            const norm = normalizeFeedItem({
+              id,
+              tmdbId: String(r.id),
+              tipo: isAnimeItem ? 'anime' : (mType === 'tv' ? 'serie' : 'pelicula'),
+              seccion: isAnimeItem ? 'anime' : (mType === 'tv' ? 'series' : 'peliculas'),
+              titulo: r.title || r.name || 'Sin título',
+              descripcion: r.overview || '',
+              categoria: isAnimeItem ? 'Anime' : (mType === 'tv' ? 'Serie' : 'Película'),
+              año: (rel || '2026').slice(0, 4),
+              fechaEstreno: rel,
+              valoracion: r.vote_average ? r.vote_average.toFixed(1) : '7.5',
+              poster: `https://image.tmdb.org/t/p/w500${r.poster_path}`,
+              trailerKey: ''
+            }, ep.forcedEstreno);
+            if (!norm) return;
+            const tKey = normFeedTitleKey(norm);
+            if (seenBatchTitles.has(tKey)) return;
+            rawCandidates.push(norm);
+          });
+        } catch (e) {}
+      }));
+
+      // Resolver tráilers en paralelo hasta llenar el lote con videos que SÍ reproduzcan
+      const chosen = fisherYatesShuffle(rawCandidates).slice(0, 24);
+      await Promise.all(chosen.map(it => resolveTrailerForItem(it)));
+
+      for (const it of chosen) {
+        const tKey = normFeedTitleKey(it);
+        if (excludeSet.has(it.id) || activeFeedIds.has(it.id) || seenBatchTitles.has(tKey)) continue;
+        if (hasPlayableTrailer(it)) {
+          if (seenBatchTrailers.has(it.trailerKey)) continue;
+          seenBatchTitles.add(tKey);
+          seenBatchTrailers.add(it.trailerKey);
+          excludeSet.add(it.id);
+          playableOut.push(it);
+        } else {
+          // Guardar los sin tráiler para el final (nunca mezclarlos delante de los videos reproducibles)
+          seenBatchTitles.add(tKey);
+          posterFallbackQueue.push(it);
+        }
+      }
     }
 
-    const rawCandidates = [];
-    await Promise.all(endpoints.map(async ep => {
-      try {
-        const res = await fetch(ep.url);
-        if (!res.ok) return;
-        const data = await res.json();
-        (data.results || []).forEach(r => {
-          if (!r || !r.poster_path) return;
-          const mType = ep.mediaType === 'multi' ? (r.media_type === 'tv' ? 'tv' : (r.media_type === 'movie' ? 'movie' : '')) : ep.mediaType;
-          if (!mType) return;
-          const isAnimeItem = mType === 'anime' || (mType === 'tv' && Array.isArray(r.genre_ids) && r.genre_ids.includes(16) && r.original_language === 'ja');
-          const prefix = isAnimeItem ? 'anime' : (mType === 'tv' ? 'serie' : 'movie');
-          const id = `${prefix}-${r.id}`;
-          if (excludeSet.has(id) || activeFeedIds.has(id)) return;
-          const rel = r.release_date || r.first_air_date || '';
-          const norm = normalizeFeedItem({
-            id,
-            tmdbId: String(r.id),
-            tipo: isAnimeItem ? 'anime' : (mType === 'tv' ? 'serie' : 'pelicula'),
-            seccion: isAnimeItem ? 'anime' : (mType === 'tv' ? 'series' : 'peliculas'),
-            titulo: r.title || r.name || 'Sin título',
-            descripcion: r.overview || '',
-            categoria: isAnimeItem ? 'Anime' : (mType === 'tv' ? 'Serie' : 'Película'),
-            año: (rel || '2026').slice(0, 4),
-            fechaEstreno: rel,
-            valoracion: r.vote_average ? r.vote_average.toFixed(1) : '7.5',
-            poster: `https://image.tmdb.org/t/p/w500${r.poster_path}`,
-            trailerKey: ''
-          }, ep.forcedEstreno);
-          if (norm) rawCandidates.push(norm);
-        });
-      } catch (e) {}
-    }));
-
-    // Resolver tráilers en paralelo solo para el lote seleccionado
-    const chosen = fisherYatesShuffle(rawCandidates).slice(0, Math.max(limit || 18, 12));
-    await Promise.all(chosen.slice(0, 12).map(it => resolveTrailerForItem(it)));
-    return chosen.filter(it => !excludeSet.has(it.id) && !activeFeedIds.has(it.id));
+    return playableOut;
   }
 
   async function fetchMoreItemsForSection(sectionKey, limit, extraExclude) {
@@ -640,41 +721,62 @@
     if (extraExclude) extraExclude.forEach(id => excludeSet.add(id));
 
     await ensureDailyEstrenosLoaded();
-    const collected = [];
-    const pushedIds = new Set();
+    const targetLimit = limit || 28;
+    const playable = [];
+    const seenIdsLocal = new Set();
+    const seenTitlesLocal = new Set([...activeFeedTitles]);
+    const seenTrailersLocal = new Set([...activeFeedTrailerKeys, ...failedTrailerKeys]);
 
-    const pushUnique = (list) => {
-      for (const item of list) {
-        if (!item || !item.id) continue;
-        if (pushedIds.has(item.id) || activeFeedIds.has(item.id) || watchedIds.has(item.id)) continue;
-        pushedIds.add(item.id);
-        excludeSet.add(item.id);
-        collected.push(item);
+    const pushItemStrict = (item, allowPosterOnly) => {
+      if (!item || !item.id) return;
+      if (seenIdsLocal.has(item.id) || activeFeedIds.has(item.id) || watchedIds.has(item.id)) return;
+      const tKey = normFeedTitleKey(item);
+      if (seenTitlesLocal.has(tKey)) return;
+      const hasTr = hasPlayableTrailer(item);
+      if (!hasTr && !allowPosterOnly) {
+        seenIdsLocal.add(item.id);
+        seenTitlesLocal.add(tKey);
+        posterFallbackQueue.push(item);
+        return;
       }
+      if (hasTr && seenTrailersLocal.has(item.trailerKey)) return;
+      seenIdsLocal.add(item.id);
+      seenTitlesLocal.add(tKey);
+      if (hasTr) seenTrailersLocal.add(item.trailerKey);
+      excludeSet.add(item.id);
+      playable.push(item);
     };
 
-    // 1. Estrenos diarios frescos que coincidan con la sección y aún no hayan sido vistos (priorizar los que ya tienen tráiler)
+    // 1. Estrenos diarios frescos CON tráiler reproducible primero
     if (dailyEstrenosCache.items.length > 0) {
       const freshDaily = dailyEstrenosCache.items
-        .filter(it => itemMatchesVodSection(it, sectionKey) && !excludeSet.has(it.id))
-        .sort((a, b) => (b.trailerKey ? 1 : 0) - (a.trailerKey ? 1 : 0));
-      pushUnique(freshDaily.slice(0, Math.min(10, Math.ceil((limit || 25) * 0.4))));
+        .filter(it => itemMatchesVodSection(it, sectionKey) && !excludeSet.has(it.id) && hasPlayableTrailer(it));
+      fisherYatesShuffle(freshDaily).slice(0, Math.min(12, Math.ceil(targetLimit * 0.45)))
+        .forEach(it => pushItemStrict(it, false));
     }
 
-    // 2. API Next.js sobre peliculas.json (16,308+ títulos) + estrenos.json
-    const neededFromServer = Math.max(12, (limit || 28) - collected.length);
-    const serverItems = await fetchServerReelsBatch(sectionKey, excludeSet, neededFromServer);
-    pushUnique(serverItems);
+    // 2. Primero pedir al servidor SOLO items con tráiler reproducible (Tier 1 de estrenos.json + peliculas.json)
+    const needPlayable = Math.max(12, targetLimit - playable.length);
+    const serverPlayable = await fetchServerReelsBatch(sectionKey, excludeSet, needPlayable, true);
+    serverPlayable.forEach(it => pushItemStrict(it, false));
 
-    // 3. Fallback o continuación infinita desde TMDB vivo (clave para clon-tiktok estático o agotamiento)
-    if (collected.length < Math.min(10, limit || 20)) {
-      const tmdbItems = await fetchTmdbDiscoverBatch(sectionKey, excludeSet, (limit || 24) - collected.length + 6);
-      pushUnique(tmdbItems);
+    // 3. Si faltan trailers reproducibles (siempre pasa tras los ~200 iniciales o en Series/Anime), consultar TMDB vivo (450 páginas = miles de tráilers únicos)
+    if (playable.length < Math.min(targetLimit, 18)) {
+      const tmdbPlayable = await fetchTmdbDiscoverBatch(sectionKey, excludeSet, targetLimit - playable.length + 6);
+      tmdbPlayable.forEach(it => pushItemStrict(it, false));
     }
 
-    // Resolver tráiler de los primeros 4 ítems antes de devolver si faltara
-    await Promise.all(collected.slice(0, 4).filter(it => !it.trailerKey).map(it => resolveTrailerForItem(it)));
-    return collected;
+    // 4. Solo si no se logró obtener ni un tráiler más (sin internet o agotamiento total), recurrir a la cola de solo póster al final
+    if (playable.length === 0) {
+      const serverFallback = await fetchServerReelsBatch(sectionKey, excludeSet, targetLimit, false);
+      serverFallback.forEach(it => pushItemStrict(it, true));
+      if (playable.length === 0 && posterFallbackQueue.length > 0) {
+        const queued = posterFallbackQueue.splice(0, targetLimit);
+        queued.forEach(it => pushItemStrict(it, true));
+      }
+    }
+
+    return playable;
   }
 
   function buildLocalSectionFallback(sectionKey, extraExclude, allowRecycle, maxCount) {
@@ -715,11 +817,16 @@
       else unseen.push(item);
     });
 
-    const unseenEstrenos = unseen
-      .filter(it => it.esEstreno)
-      .sort((a, b) => (b.trailerKey ? 1 : 0) - (a.trailerKey ? 1 : 0));
-    const unseenRest = unseen.filter(it => !it.esEstreno);
-    const result = [...unseenEstrenos.slice(0, 8), ...fisherYatesShuffle(unseenEstrenos.slice(8)), ...fisherYatesShuffle(unseenRest)];
+    const unseenPlayableEstrenos = unseen.filter(it => it.esEstreno && hasPlayableTrailer(it));
+    const unseenPlayableRest = unseen.filter(it => !it.esEstreno && hasPlayableTrailer(it));
+    const unseenPosterEstrenos = unseen.filter(it => it.esEstreno && !hasPlayableTrailer(it));
+    const unseenPosterRest = unseen.filter(it => !it.esEstreno && !hasPlayableTrailer(it));
+    const result = [
+      ...fisherYatesShuffle(unseenPlayableEstrenos),
+      ...fisherYatesShuffle(unseenPlayableRest),
+      ...fisherYatesShuffle(unseenPosterEstrenos),
+      ...fisherYatesShuffle(unseenPosterRest)
+    ];
     const finalSlice = result.length > 0 ? result : (allowRecycle ? fisherYatesShuffle(seen) : []);
     return maxCount ? finalSlice.slice(0, maxCount) : finalSlice;
   }
@@ -839,9 +946,17 @@
   function maybeAppendMoreReels(nearIndex) {
     if (!currentFeed.length) return;
     const idx = typeof nearIndex === 'number' ? nearIndex : currentActiveIndex;
-    if (idx >= currentFeed.length - 7) {
+    if (idx >= currentFeed.length - 12) {
       appendMoreReels();
     }
+  }
+
+  function getScrollBaseIndex() {
+    const now = Date.now();
+    if (pendingTargetIndex !== null && (now - lastScrollIntentAt) < 550) {
+      return pendingTargetIndex;
+    }
+    return currentActiveIndex;
   }
 
   // ============================================================
@@ -851,14 +966,15 @@
     if (btnFloatUp) {
       btnFloatUp.addEventListener('click', e => {
         e.preventDefault();
-        scrollToIndex(currentActiveIndex - 1);
+        scrollToIndex(getScrollBaseIndex() - 1);
       });
     }
     if (btnFloatDown) {
       btnFloatDown.addEventListener('click', e => {
         e.preventDefault();
-        maybeAppendMoreReels(currentActiveIndex);
-        scrollToIndex(currentActiveIndex + 1);
+        const nextIdx = getScrollBaseIndex() + 1;
+        maybeAppendMoreReels(nextIdx);
+        scrollToIndex(nextIdx);
       });
     }
   }
@@ -872,6 +988,8 @@
     if (index < 0) return;
     maybeAppendMoreReels(index);
     const safeIndex = Math.min(currentFeed.length - 1, index);
+    pendingTargetIndex = safeIndex;
+    lastScrollIntentAt = Date.now();
     const targetReel = document.getElementById(`reel-${safeIndex}`);
     if (targetReel && feedContainer) {
       feedContainer.scrollTo({ top: targetReel.offsetTop, behavior: 'smooth' });
@@ -887,13 +1005,13 @@
       e.preventDefault();
 
       const now = Date.now();
-      if (isWheelScrolling || (now - lastWheelTime) < 360) return;
+      if (isWheelScrolling || (now - lastWheelTime) < 320) return;
 
       const direction = e.deltaY > 0 ? 1 : -1;
-      const nextIndex = Math.max(0, currentActiveIndex + direction);
+      const nextIndex = Math.max(0, getScrollBaseIndex() + direction);
       maybeAppendMoreReels(nextIndex);
       const clamped = Math.min(currentFeed.length - 1, nextIndex);
-      if (clamped === currentActiveIndex) return;
+      if (clamped === currentActiveIndex && pendingTargetIndex === clamped) return;
 
       isWheelScrolling = true;
       lastWheelTime = now;
@@ -901,7 +1019,7 @@
       scrollToIndex(clamped);
 
       if (wheelTimeout) clearTimeout(wheelTimeout);
-      wheelTimeout = setTimeout(() => { isWheelScrolling = false; }, 360);
+      wheelTimeout = setTimeout(() => { isWheelScrolling = false; }, 320);
     }, { passive: false });
   }
 
@@ -912,11 +1030,12 @@
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
       if (e.key === 'ArrowDown' || e.key === 'j' || e.key === 'PageDown') {
         e.preventDefault();
-        maybeAppendMoreReels(currentActiveIndex);
-        scrollToIndex(currentActiveIndex + 1);
+        const nextIdx = getScrollBaseIndex() + 1;
+        maybeAppendMoreReels(nextIdx);
+        scrollToIndex(nextIdx);
       } else if (e.key === 'ArrowUp' || e.key === 'k' || e.key === 'PageUp') {
         e.preventDefault();
-        scrollToIndex(currentActiveIndex - 1);
+        scrollToIndex(getScrollBaseIndex() - 1);
       }
     });
   }
@@ -961,8 +1080,8 @@
     items.forEach(raw => {
       const item = normalizeFeedItem(raw);
       if (!item || !item.id) return;
-      if (!isLiveItem(item) && activeFeedIds.has(item.id)) return;
-      activeFeedIds.add(item.id);
+      if (isDuplicateInActiveFeed(item)) return;
+      registerInActiveFeed(item);
 
       const newIndex = startIndex + added;
       currentFeed.push(item);
@@ -1033,12 +1152,13 @@
     if (catalogView) catalogView.style.display = 'none';
 
     const applyInitialFeed = (items) => {
-      activeFeedIds = new Set();
+      resetFeedDedupSets();
+      pendingTargetIndex = null;
       const deduped = [];
       (items || []).forEach(raw => {
         const item = normalizeFeedItem(raw);
-        if (!item || !item.id || activeFeedIds.has(item.id)) return;
-        activeFeedIds.add(item.id);
+        if (!item || !item.id || isDuplicateInActiveFeed(item)) return;
+        registerInActiveFeed(item);
         deduped.push(item);
       });
 
@@ -1061,13 +1181,12 @@
       return;
     }
 
-    // 3. Render instantáneo (0 ms) con semillas locales y carga en paralelo de estrenos + /api/reels-feed (16,309+ catálogo)
-    const remotePromise = fetchMoreItemsForSection(sectionKey, 28).catch(() => []);
-    const localUnseen = buildLocalSectionFallback(sectionKey, null, false, 24);
-    const localItems = localUnseen.length > 0 ? localUnseen : buildLocalSectionFallback(sectionKey, null, true, 24);
+    // 3. Render instantáneo (0 ms) SOLO con semillas locales no vistas y CON tráiler; si no quedan, ir directo a API/TMDB sin repetir
+    const remotePromise = fetchMoreItemsForSection(sectionKey, 32).catch(() => []);
+    const localUnseen = buildLocalSectionFallback(sectionKey, null, false, 40).filter(hasPlayableTrailer);
 
-    if (localItems.length > 0) {
-      applyInitialFeed(localItems);
+    if (localUnseen.length > 0) {
+      applyInitialFeed(localUnseen);
       remotePromise.then(remoteItems => {
         if (reqId !== activeSectionRequestId || currentSection !== sectionKey) return;
         if (remoteItems && remoteItems.length > 0) {
@@ -1081,6 +1200,8 @@
     if (reqId !== activeSectionRequestId) return;
     if (remoteItems && remoteItems.length > 0) {
       applyInitialFeed(remoteItems);
+    } else {
+      applyInitialFeed(buildLocalSectionFallback(sectionKey, null, true, 40));
     }
   }
 
@@ -1339,6 +1460,7 @@
 
         if (entry.isIntersecting && entry.intersectionRatio >= 0.55) {
           currentActiveIndex = index;
+          if (pendingTargetIndex === index) pendingTargetIndex = null;
           updateFloatingArrowsState();
           preloadAdjacentPosters(index);
           prefetchTrailersAhead(index);
@@ -3633,7 +3755,8 @@
     }
 
     if (localMatches.length > 0) {
-      activeFeedIds = new Set(localMatches.map(it => it.id));
+      resetFeedDedupSets();
+      localMatches.forEach(registerInActiveFeed);
       currentFeed = [...localMatches];
       feedContainer.scrollTop = 0;
       currentActiveIndex = 0;
@@ -3707,7 +3830,8 @@
             return;
           }
 
-          activeFeedIds = new Set(newTmdbItems.map(it => it.id));
+          resetFeedDedupSets();
+          newTmdbItems.forEach(registerInActiveFeed);
           currentFeed = [...newTmdbItems];
           feedContainer.scrollTop = 0;
           currentActiveIndex = 0;
