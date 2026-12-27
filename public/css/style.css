@@ -437,21 +437,47 @@ body:has(.comments-panel.collapsed) .desktop-floating-nav {
 
 .video-error-badge {
   position: absolute;
+  top: 44%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  background: rgba(14, 14, 18, 0.88);
+  border: 1px solid rgba(255, 204, 0, 0.35);
+  padding: 9px 18px;
+  border-radius: 999px;
+  color: #f4f4f5;
+  font-size: 12.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  backdrop-filter: blur(8px);
+  z-index: 12;
+  pointer-events: none;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.75);
+}
+
+.live-retry-btn {
+  position: absolute;
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
-  background: rgba(18, 18, 18, 0.85);
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(14, 14, 18, 0.92);
+  border: 1px solid rgba(255, 204, 0, 0.65);
+  color: var(--accent-yellow);
+  font-size: 13px;
+  font-weight: 800;
   padding: 10px 20px;
   border-radius: 999px;
-  color: #fff;
-  font-size: 13px;
-  font-weight: 600;
-  white-space: nowrap;
+  cursor: pointer;
+  z-index: 26;
+  pointer-events: auto !important;
   backdrop-filter: blur(8px);
-  z-index: 10;
-  pointer-events: none;
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.7);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.8);
+  font-family: inherit;
+  transition: transform 0.15s ease, background 0.15s ease;
+}
+
+.live-retry-btn:hover {
+  background: rgba(255, 204, 0, 0.18);
+  transform: translate(-50%, -50%) scale(1.04);
 }
 
 /* Contenedor del reproductor */
@@ -483,6 +509,12 @@ body:has(.comments-panel.collapsed) .desktop-floating-nav {
   pointer-events: none !important; /* BLOQUEO TOTAL DE CLICS A YOUTUBE */
   user-select: none;
   z-index: 2;
+  opacity: 0;
+  transition: opacity 0.3s ease;
+}
+
+.video-player-container iframe.is-ready {
+  opacity: 1;
 }
 
 .video-player-container video {

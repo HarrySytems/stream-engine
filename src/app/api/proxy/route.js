@@ -30,11 +30,19 @@ export async function GET(request) {
       fetchHeaders['Cookie'] = incomingCookies;
     }
 
-    const response = await fetch(targetUrl, {
-      headers: fetchHeaders,
-      cache: 'no-store',
-      next: { revalidate: 0 }
-    });
+    const controller = new AbortController();
+    const headerTimer = setTimeout(() => controller.abort(), 12000);
+    let response;
+    try {
+      response = await fetch(targetUrl, {
+        headers: fetchHeaders,
+        cache: 'no-store',
+        next: { revalidate: 0 },
+        signal: controller.signal
+      });
+    } finally {
+      clearTimeout(headerTimer);
+    }
 
     if (!response.ok) {
       return new Response(`Failed to fetch target: ${response.status}`, { status: response.status });
@@ -121,7 +129,8 @@ export async function GET(request) {
     }
   } catch (err) {
     console.error("Proxy error:", err);
-    return new Response(err.message, { status: 500 });
+    const isTimeout = err && err.name === 'AbortError';
+    return new Response(isTimeout ? 'Upstream timeout' : err.message, { status: isTimeout ? 504 : 500 });
   }
 }
 

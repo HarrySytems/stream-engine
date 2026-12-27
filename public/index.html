@@ -57,11 +57,16 @@
   <title>FilmTV - Para ti (Reels, Trailers y Canales)</title>
   <link rel="icon" type="image/svg+xml" href="favicon.svg?v=2.7.2">
   <link rel="shortcut icon" type="image/svg+xml" href="favicon.svg?v=2.7.2">
-  <link rel="stylesheet" href="css/style.css?v=2.7.3">
+  <link rel="preconnect" href="https://image.tmdb.org" crossorigin>
+  <link rel="preconnect" href="https://www.youtube.com" crossorigin>
+  <link rel="preconnect" href="https://i.ytimg.com" crossorigin>
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+  <link rel="dns-prefetch" href="https://redirector.rudo.video">
+  <link rel="stylesheet" href="css/style.css?v=2.7.4">
   <!-- Supabase JS Client v2 CDN -->
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <!-- HLS.js CDN para canales en vivo -->
-  <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
+  <!-- HLS.js CDN fijado para caché estable -->
+  <script src="https://cdn.jsdelivr.net/npm/hls.js@1.6.16/dist/hls.min.js" defer></script>
 </head>
 <body>
 
@@ -417,8 +422,8 @@
   </div>
 
   <!-- Scripts -->
-  <script src="js/data.js?v=2.7.3"></script>
-  <script src="js/supabase-client.js?v=2.7.3"></script>
-  <script src="js/app.js?v=2.7.3"></script>
+  <script src="js/data.js?v=2.7.4" defer></script>
+  <script src="js/supabase-client.js?v=2.7.4" defer></script>
+  <script src="js/app.js?v=2.7.4" defer></script>
 </body>
 </html>
