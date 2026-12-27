@@ -3279,6 +3279,7 @@
   let currentSuggestionItems  = [];
   let activeSuggestionIndex   = -1;
   let activeSearchAnchorEl    = null;
+  let suggestionState         = { q: '', page: 1, hasMoreCatalog: false, hasMoreTmdb: false, loadingMore: false, seenIds: new Set(), seenKeys: new Set() };
 
   function setSearchAriaExpanded(expanded) {
     const val = expanded ? 'true' : 'false';
@@ -3353,7 +3354,7 @@
     });
 
     scored.sort((a, b) => b.score - a.score || (parseFloat(b.item.valoracion) || 0) - (parseFloat(a.item.valoracion) || 0));
-    return scored.slice(0, 8).map(x => x.item);
+    return scored.slice(0, 20).map(x => x.item);
   }
 
   function updateSuggestionHighlight() {
@@ -3383,13 +3384,117 @@
     return url;
   }
 
+  function buildSuggestionRowEl(item, idx) {
+    const live = isLiveItem(item);
+    const row = document.createElement('div');
+    row.className = 'search-suggestion-item';
+    row.setAttribute('role', 'option');
+    row.dataset.idx = String(idx);
+
+    const thumb = document.createElement('img');
+    thumb.className = `search-suggestion-thumb${live ? ' is-live' : ''}`;
+    thumb.src = toSmallPosterThumb(item.poster);
+    thumb.alt = item.titulo || 'FilmTV';
+    thumb.loading = 'eager';
+    thumb.decoding = 'async';
+    thumb.onerror = () => {
+      if (item.poster && thumb.src !== item.poster) {
+        thumb.src = item.poster;
+        return;
+      }
+      thumb.onerror = null;
+      thumb.src = SAFE_POSTER_FALLBACK_SVG;
+    };
+
+    const info = document.createElement('div');
+    info.className = 'search-suggestion-info';
+
+    const titleEl = document.createElement('div');
+    titleEl.className = 'search-suggestion-title';
+    titleEl.textContent = item.titulo || 'Sin título';
+
+    const metaEl = document.createElement('div');
+    metaEl.className = 'search-suggestion-meta';
+    if (live) {
+      const tag = document.createElement('span');
+      tag.className = 'search-live-tag';
+      tag.innerHTML = '<span class="search-live-dot"></span>EN VIVO';
+      metaEl.appendChild(tag);
+      const catSpan = document.createElement('span');
+      catSpan.textContent = item.categoria || 'TV';
+      metaEl.appendChild(catSpan);
+    } else {
+      const tipoLabel = item.tipo === 'serie' ? 'Serie' : (item.tipo === 'anime' ? 'Anime' : 'Película');
+      const yr = item.año ? ` · ${item.año}` : '';
+      const rt = item.valoracion ? ` · ★ ${item.valoracion}` : '';
+      metaEl.textContent = `${tipoLabel}${yr}${rt}`;
+    }
+
+    info.appendChild(titleEl);
+    info.appendChild(metaEl);
+
+    const verBtn = document.createElement('button');
+    verBtn.type = 'button';
+    verBtn.className = 'search-suggestion-ver';
+    verBtn.textContent = 'VER';
+    verBtn.setAttribute('aria-label', `Ver ${item.titulo || ''}`);
+    verBtn.addEventListener('click', e => {
+      e.preventDefault();
+      e.stopPropagation();
+      openSuggestionItem(item);
+    });
+
+    row.addEventListener('mousedown', e => {
+      // Evitar perder el foco antes de ejecutar el click
+      e.preventDefault();
+    });
+    row.addEventListener('click', () => openSuggestionItem(item));
+
+    row.appendChild(thumb);
+    row.appendChild(info);
+    row.appendChild(verBtn);
+    return row;
+  }
+
+  function updateSuggestionFooter(isLoadingRemote) {
+    if (!searchSuggestions) return;
+    const oldFooter = searchSuggestions.querySelector('.search-suggestions-footer');
+    if (oldFooter) oldFooter.remove();
+
+    const hasMore = suggestionState.hasMoreCatalog || suggestionState.hasMoreTmdb;
+    if (isLoadingRemote || suggestionState.loadingMore) {
+      const status = document.createElement('div');
+      status.className = 'search-suggestions-footer';
+      status.style.pointerEvents = 'none';
+      status.style.opacity = '0.78';
+      status.textContent = 'Cargando más resultados...';
+      searchSuggestions.appendChild(status);
+      return;
+    }
+
+    if (hasMore) {
+      const footer = document.createElement('button');
+      footer.type = 'button';
+      footer.className = 'search-suggestions-footer';
+      footer.textContent = 'Cargar más resultados';
+      footer.addEventListener('mousedown', e => e.preventDefault());
+      footer.addEventListener('click', e => {
+        e.preventDefault();
+        e.stopPropagation();
+        loadMoreSearchSuggestions();
+      });
+      searchSuggestions.appendChild(footer);
+    }
+  }
+
   function renderSearchSuggestions(cleanQ, items, isLoadingRemote) {
     if (!searchSuggestions) return;
     if (!cleanQ) { hideSearchSuggestions(); return; }
 
-    currentSuggestionItems = items.slice(0, 8);
+    currentSuggestionItems = items.slice();
     activeSuggestionIndex = -1;
     searchSuggestions.innerHTML = '';
+    searchSuggestions.scrollTop = 0;
 
     if (currentSuggestionItems.length === 0) {
       const box = document.createElement('div');
@@ -3405,146 +3510,49 @@
     }
 
     currentSuggestionItems.forEach((item, idx) => {
-      const live = isLiveItem(item);
-      const row = document.createElement('div');
-      row.className = 'search-suggestion-item';
-      row.setAttribute('role', 'option');
-      row.dataset.idx = String(idx);
-
-      const thumb = document.createElement('img');
-      thumb.className = `search-suggestion-thumb${live ? ' is-live' : ''}`;
-      thumb.src = toSmallPosterThumb(item.poster);
-      thumb.alt = item.titulo || 'FilmTV';
-      thumb.loading = 'eager';
-      thumb.decoding = 'async';
-      thumb.onerror = () => {
-        if (item.poster && thumb.src !== item.poster) {
-          thumb.src = item.poster;
-          return;
-        }
-        thumb.onerror = null;
-        thumb.src = SAFE_POSTER_FALLBACK_SVG;
-      };
-
-      const info = document.createElement('div');
-      info.className = 'search-suggestion-info';
-
-      const titleEl = document.createElement('div');
-      titleEl.className = 'search-suggestion-title';
-      titleEl.textContent = item.titulo || 'Sin título';
-
-      const metaEl = document.createElement('div');
-      metaEl.className = 'search-suggestion-meta';
-      if (live) {
-        const tag = document.createElement('span');
-        tag.className = 'search-live-tag';
-        tag.innerHTML = '<span class="search-live-dot"></span>EN VIVO';
-        metaEl.appendChild(tag);
-        const catSpan = document.createElement('span');
-        catSpan.textContent = item.categoria || 'TV';
-        metaEl.appendChild(catSpan);
-      } else {
-        const tipoLabel = item.tipo === 'serie' ? 'Serie' : (item.tipo === 'anime' ? 'Anime' : 'Película');
-        const yr = item.año ? ` · ${item.año}` : '';
-        const rt = item.valoracion ? ` · ★ ${item.valoracion}` : '';
-        metaEl.textContent = `${tipoLabel}${yr}${rt}`;
-      }
-
-      info.appendChild(titleEl);
-      info.appendChild(metaEl);
-
-      const verBtn = document.createElement('button');
-      verBtn.type = 'button';
-      verBtn.className = 'search-suggestion-ver';
-      verBtn.textContent = 'VER';
-      verBtn.setAttribute('aria-label', `Ver ${item.titulo || ''}`);
-      verBtn.addEventListener('click', e => {
-        e.preventDefault();
-        e.stopPropagation();
-        openSuggestionItem(item);
-      });
-
-      row.addEventListener('mousedown', e => {
-        // Evitar perder el foco antes de ejecutar el click
-        e.preventDefault();
-      });
-      row.addEventListener('click', () => openSuggestionItem(item));
-
-      row.appendChild(thumb);
-      row.appendChild(info);
-      row.appendChild(verBtn);
-      searchSuggestions.appendChild(row);
+      searchSuggestions.appendChild(buildSuggestionRowEl(item, idx));
     });
-
-    const footer = document.createElement('button');
-    footer.type = 'button';
-    footer.className = 'search-suggestions-footer';
-    footer.textContent = isLoadingRemote
-      ? `Buscando más resultados para "${cleanQ}"...`
-      : `Ver todos los resultados de "${cleanQ}"`;
-    footer.addEventListener('mousedown', e => e.preventDefault());
-    footer.addEventListener('click', () => {
-      hideSearchSuggestions();
-      if (document.body.classList.contains('full-player-active')) closeFullPlayer();
-      performGlobalSearch(cleanQ);
-    });
-    searchSuggestions.appendChild(footer);
+    updateSuggestionFooter(isLoadingRemote);
 
     searchSuggestions.style.display = 'block';
     setSearchAriaExpanded(true);
     positionSearchSuggestions();
   }
 
-  function mergeSuggestionItems(baseItems, extraItems) {
-    const merged = [];
-    const seenIds = new Set();
-    const seenKeys = new Set();
-    const pushIfNew = (raw) => {
-      const item = normalizeFeedItem(raw) || raw;
-      if (!item || !item.id || seenIds.has(item.id)) return;
-      if (isLiveItem(item) && resolveLiveCandidateUrls(item).length === 0) return;
-      const key = normalizeSuggestionKey(item);
-      if (seenKeys.has(key)) return;
-      seenIds.add(item.id);
-      seenKeys.add(key);
-      merged.push(item);
-    };
-    (baseItems || []).forEach(pushIfNew);
-    (extraItems || []).forEach(pushIfNew);
-    return merged.slice(0, 8);
-  }
-
-  function fetchSearchSuggestions(rawQuery) {
-    const cleanQ = String(rawQuery || '').trim();
-    clearTimeout(suggestionDebounceTimer);
-    if (!cleanQ) {
-      hideSearchSuggestions();
+  function appendSearchSuggestions(newItems) {
+    if (!searchSuggestions || !newItems.length) {
+      updateSuggestionFooter(false);
       return;
     }
+    const oldFooter = searchSuggestions.querySelector('.search-suggestions-footer');
+    if (oldFooter) oldFooter.remove();
 
-    const seq = ++activeSuggestionSeq;
-    const localItems = getLocalSuggestionMatches(cleanQ);
-    const shouldFetchRemote = cleanQ.length >= 2;
-    renderSearchSuggestions(cleanQ, localItems, shouldFetchRemote);
+    const emptyBox = searchSuggestions.querySelector('.search-suggestions-status, .search-suggestions-empty');
+    if (emptyBox) emptyBox.remove();
 
-    if (!shouldFetchRemote) return;
+    newItems.forEach(item => {
+      const idx = currentSuggestionItems.length;
+      currentSuggestionItems.push(item);
+      searchSuggestions.appendChild(buildSuggestionRowEl(item, idx));
+    });
+    updateSuggestionFooter(false);
+  }
 
-    suggestionDebounceTimer = setTimeout(async () => {
-      if (seq !== activeSuggestionSeq) return;
-      const apiKey = window.TMDB_API_KEY || '04c35731a5ee918f014970082a0088b1';
+  async function querySuggestionRemotePage(cleanQ, pageNum) {
+    const apiKey = window.TMDB_API_KEY || '04c35731a5ee918f014970082a0088b1';
 
-      const localApiPromise = (location.protocol !== 'file:')
-        ? fetch(`/api/catalog-browse?q=${encodeURIComponent(cleanQ)}&limit=12`)
-            .then(r => (r.ok ? r.json() : { items: [] }))
-            .then(d => (Array.isArray(d.items) ? d.items : []))
-            .catch(() => [])
-        : Promise.resolve([]);
+    const localApiPromise = (location.protocol !== 'file:')
+      ? fetch(`/api/catalog-browse?q=${encodeURIComponent(cleanQ)}&page=${pageNum}&limit=20`)
+          .then(r => (r.ok ? r.json() : { items: [], hasMore: false }))
+          .then(d => ({ items: Array.isArray(d.items) ? d.items : [], hasMore: Boolean(d.hasMore) }))
+          .catch(() => ({ items: [], hasMore: false }))
+      : Promise.resolve({ items: [], hasMore: false });
 
-      const tmdbPromise = fetch(`https://api.themoviedb.org/3/search/multi?api_key=${apiKey}&language=es-MX&query=${encodeURIComponent(cleanQ)}&page=1&include_adult=false`)
-        .then(r => (r.ok ? r.json() : { results: [] }))
-        .then(d => (d.results || [])
+    const tmdbPromise = fetch(`https://api.themoviedb.org/3/search/multi?api_key=${apiKey}&language=es-MX&query=${encodeURIComponent(cleanQ)}&page=${pageNum}&include_adult=false`)
+      .then(r => (r.ok ? r.json() : { results: [], total_pages: 0 }))
+      .then(d => ({
+        items: (d.results || [])
           .filter(r => (r.media_type === 'movie' || r.media_type === 'tv') && (r.title || r.name) && r.poster_path)
-          .slice(0, 6)
           .map(r => {
             const isTv = r.media_type === 'tv';
             const tmdbId = String(r.id);
@@ -3561,13 +3569,91 @@
               valoracion: r.vote_average ? Number(r.vote_average).toFixed(1) : '7.5',
               poster: `https://image.tmdb.org/t/p/w342${r.poster_path}`
             };
-          }))
-        .catch(() => []);
+          }),
+        hasMore: pageNum < Math.min(5, Number(d.total_pages) || 0)
+      }))
+      .catch(() => ({ items: [], hasMore: false }));
 
-      const [catalogApiItems, tmdbItems] = await Promise.all([localApiPromise, tmdbPromise]);
+    return Promise.all([localApiPromise, tmdbPromise]);
+  }
+
+  function dedupFreshSuggestions(rawList) {
+    const out = [];
+    (rawList || []).forEach(raw => {
+      const item = normalizeFeedItem(raw) || raw;
+      if (!item || !item.id || suggestionState.seenIds.has(item.id)) return;
+      if (isLiveItem(item) && resolveLiveCandidateUrls(item).length === 0) return;
+      const key = normalizeSuggestionKey(item);
+      if (suggestionState.seenKeys.has(key)) return;
+      suggestionState.seenIds.add(item.id);
+      suggestionState.seenKeys.add(key);
+      out.push(item);
+    });
+    return out;
+  }
+
+  async function loadMoreSearchSuggestions() {
+    if (suggestionState.loadingMore) return;
+    if (!suggestionState.hasMoreCatalog && !suggestionState.hasMoreTmdb) return;
+    const seq = activeSuggestionSeq;
+    const cleanQ = suggestionState.q;
+    if (!cleanQ) return;
+
+    suggestionState.loadingMore = true;
+    const nextPage = suggestionState.page + 1;
+    updateSuggestionFooter(true);
+
+    const [catRes, tmdbRes] = await querySuggestionRemotePage(cleanQ, nextPage);
+    if (seq !== activeSuggestionSeq) return;
+
+    suggestionState.page = nextPage;
+    suggestionState.hasMoreCatalog = catRes.hasMore;
+    suggestionState.hasMoreTmdb = tmdbRes.hasMore;
+    suggestionState.loadingMore = false;
+
+    const fresh = dedupFreshSuggestions([...catRes.items, ...tmdbRes.items]);
+    appendSearchSuggestions(fresh);
+  }
+
+  function fetchSearchSuggestions(rawQuery) {
+    const cleanQ = String(rawQuery || '').trim();
+    clearTimeout(suggestionDebounceTimer);
+    if (!cleanQ) {
+      hideSearchSuggestions();
+      return;
+    }
+
+    const seq = ++activeSuggestionSeq;
+    suggestionState = {
+      q: cleanQ,
+      page: 1,
+      hasMoreCatalog: false,
+      hasMoreTmdb: false,
+      loadingMore: false,
+      seenIds: new Set(),
+      seenKeys: new Set()
+    };
+
+    const localItems = dedupFreshSuggestions(getLocalSuggestionMatches(cleanQ));
+    const shouldFetchRemote = cleanQ.length >= 2;
+    renderSearchSuggestions(cleanQ, localItems, shouldFetchRemote);
+
+    if (!shouldFetchRemote) return;
+
+    suggestionDebounceTimer = setTimeout(async () => {
       if (seq !== activeSuggestionSeq) return;
-      const merged = mergeSuggestionItems(localItems, [...catalogApiItems, ...tmdbItems]);
-      renderSearchSuggestions(cleanQ, merged, false);
+      const [catRes, tmdbRes] = await querySuggestionRemotePage(cleanQ, 1);
+      if (seq !== activeSuggestionSeq) return;
+
+      suggestionState.hasMoreCatalog = catRes.hasMore;
+      suggestionState.hasMoreTmdb = tmdbRes.hasMore;
+
+      const fresh = dedupFreshSuggestions([...catRes.items, ...tmdbRes.items]);
+      if (localItems.length === 0 && fresh.length === 0) {
+        renderSearchSuggestions(cleanQ, [], false);
+      } else {
+        appendSearchSuggestions(fresh);
+      }
     }, 200);
   }
 
@@ -3606,8 +3692,13 @@
             return;
           }
           const q = inputEl.value.trim();
+          // Mientras se reproduce algo, mantener las sugerencias ahí mismo sin sacar al usuario a "Para ti"
+          if (document.body.classList.contains('full-player-active')) {
+            if (q && !isOpen) fetchSearchSuggestions(q);
+            else if (isOpen && (suggestionState.hasMoreCatalog || suggestionState.hasMoreTmdb)) loadMoreSearchSuggestions();
+            return;
+          }
           hideSearchSuggestions();
-          if (document.body.classList.contains('full-player-active')) closeFullPlayer();
           performGlobalSearch(q);
         }
       });
@@ -3647,6 +3738,13 @@
     });
     window.addEventListener('resize', positionSearchSuggestions);
     window.addEventListener('scroll', positionSearchSuggestions, { passive: true });
+    if (searchSuggestions) {
+      searchSuggestions.addEventListener('scroll', () => {
+        if (searchSuggestions.scrollTop + searchSuggestions.clientHeight >= searchSuggestions.scrollHeight - 70) {
+          loadMoreSearchSuggestions();
+        }
+      }, { passive: true });
+    }
 
     function clearAllSearch() {
       clearTimeout(searchDebounceTimer);
