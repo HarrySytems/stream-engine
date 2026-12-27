@@ -412,62 +412,86 @@
     return null;
   }
 
-  // Caché de tráilers TMDB resueltos al vuelo para no mostrar "Tráiler no disponible" innecesariamente
+  // Caché de tráilers TMDB (prioridad Español + idioma para activar CC en español solo si no es ES)
+  const TRAILER_CACHE_STORAGE_KEY = 'filmtv_trailer_cache_v2';
   const resolvedTrailerCache = new Map();
   const inFlightTrailerPromises = new Map();
   try {
-    const cachedMap = JSON.parse(sessionStorage.getItem('filmtv_trailer_cache_v1') || '{}');
-    Object.keys(cachedMap).forEach(k => resolvedTrailerCache.set(k, cachedMap[k]));
+    const cachedMap = JSON.parse(sessionStorage.getItem(TRAILER_CACHE_STORAGE_KEY) || '{}');
+    Object.keys(cachedMap).forEach(k => {
+      const val = cachedMap[k];
+      if (val && typeof val === 'object' && 'key' in val) {
+        resolvedTrailerCache.set(k, val);
+      }
+    });
   } catch (e) {}
 
-  function saveTrailerToSessionCache(id, key) {
-    resolvedTrailerCache.set(id, key || '');
-    if (resolvedTrailerCache.size > 600) {
+  function saveTrailerToSessionCache(id, key, lang) {
+    resolvedTrailerCache.set(id, { key: key || '', lang: lang || '' });
+    if (resolvedTrailerCache.size > 700) {
       const oldest = resolvedTrailerCache.keys().next().value;
       resolvedTrailerCache.delete(oldest);
     }
     try {
       const obj = {};
       resolvedTrailerCache.forEach((v, k) => { obj[k] = v; });
-      sessionStorage.setItem('filmtv_trailer_cache_v1', JSON.stringify(obj));
+      sessionStorage.setItem(TRAILER_CACHE_STORAGE_KEY, JSON.stringify(obj));
     } catch (e) {}
   }
 
-  function pickBestTmdbYouTubeVideo(results) {
-    if (!Array.isArray(results) || !results.length) return '';
-    const yt = results.filter(v => v && v.site === 'YouTube' && v.key);
-    if (!yt.length) return '';
+  function pickBestTmdbYouTubeVideoEntry(results) {
+    if (!Array.isArray(results) || !results.length) return { key: '', lang: '' };
+    const yt = results.filter(v => v && v.site === 'YouTube' && v.key && !failedTrailerKeys.has(v.key));
+    if (!yt.length) return { key: '', lang: '' };
     const scoreVideo = (v) => {
       let score = 0;
-      if (v.type === 'Trailer') score += 40;
-      else if (v.type === 'Teaser') score += 25;
+      const lang = String(v.iso_639_1 || '').toLowerCase();
+      const country = String(v.iso_3166_1 || '').toUpperCase();
+      const name = String(v.name || '');
+
+      if (v.type === 'Trailer') score += 50;
+      else if (v.type === 'Teaser') score += 30;
       else if (v.type === 'Opening' || v.type === 'Clip') score += 10;
-      if (v.iso_639_1 === 'es') score += 18;
-      else if (v.iso_639_1 === 'en') score += 12;
-      else if (v.iso_639_1 === 'ja') score += 8;
+      else if (v.type === 'Featurette') score += 5;
+      else if (v.type === 'Behind the Scenes' || v.type === 'Bloopers') score -= 20;
+
+      // Prioridad absoluta a español (latino / doblado / subtitulado oficial)
+      if (lang === 'es') {
+        score += 120;
+        if (['MX', '419', 'CO', 'AR', 'PE', 'CL'].includes(country)) score += 20;
+        else if (country === 'ES') score += 12;
+      } else if (lang === 'ja') {
+        score += 15;
+      } else if (lang === 'en') {
+        score += 10;
+      }
+      if (/latino|doblado|subtitulado|español|espanol|sub\.?\s*esp/i.test(name)) score += 18;
       if (v.official) score += 6;
       return score;
     };
     yt.sort((a, b) => scoreVideo(b) - scoreVideo(a));
-    return yt[0].key || '';
+    return { key: yt[0].key || '', lang: String(yt[0].iso_639_1 || 'other').toLowerCase() };
   }
 
-  function resolveTrailerForItem(item) {
+  function resolveTrailerForItem(item, preferSpanishUpgrade) {
     if (!item || isLiveItem(item)) return Promise.resolve('');
-    if (item.trailerKey) {
+    if (item._esChecked && item.trailerKey) return Promise.resolve(item.trailerKey);
+    if (!preferSpanishUpgrade && item.trailerKey) {
       item._trailerChecked = true;
       return Promise.resolve(item.trailerKey);
     }
-    if (item.youtubeId) {
+    if (item.youtubeId && !item.trailerKey) {
       item.trailerKey = item.youtubeId;
-      item._trailerChecked = true;
-      return Promise.resolve(item.trailerKey);
     }
     if (resolvedTrailerCache.has(item.id)) {
-      const cached = resolvedTrailerCache.get(item.id) || '';
-      item.trailerKey = cached;
+      const cached = resolvedTrailerCache.get(item.id);
+      if (cached && cached.key) {
+        item.trailerKey = cached.key;
+        item._trailerLang = cached.lang || '';
+      }
       item._trailerChecked = true;
-      return Promise.resolve(cached);
+      item._esChecked = true;
+      return Promise.resolve(item.trailerKey || '');
     }
     if (inFlightTrailerPromises.has(item.id)) {
       return inFlightTrailerPromises.get(item.id);
@@ -476,23 +500,38 @@
     const tmdbId = item.tmdbId || (String(item.id).match(/(\d+)$/)?.[1] || '');
     if (!tmdbId || !/^\d+$/.test(String(tmdbId))) {
       item._trailerChecked = true;
-      saveTrailerToSessionCache(item.id, '');
-      return Promise.resolve('');
+      item._esChecked = true;
+      saveTrailerToSessionCache(item.id, item.trailerKey || '', item._trailerLang || '');
+      return Promise.resolve(item.trailerKey || '');
     }
 
     const mediaType = (item.tipo === 'serie' || item.tipo === 'anime') ? 'tv' : 'movie';
-    const promise = fetch(`https://api.themoviedb.org/3/${mediaType}/${tmdbId}/videos?api_key=${TMDB_API_KEY}`)
+    const promise = fetch(`https://api.themoviedb.org/3/${mediaType}/${tmdbId}/videos?api_key=${TMDB_API_KEY}&include_video_language=es,es-MX,es-ES,en,ja`)
       .then(res => (res.ok ? res.json() : { results: [] }))
       .then(data => {
-        const key = pickBestTmdbYouTubeVideo(data.results);
-        item.trailerKey = key;
+        const best = pickBestTmdbYouTubeVideoEntry(data.results);
+        if (best.key) {
+          // Solo reemplazar un trailerKey previo si encontramos español o no había ninguno
+          if (!item.trailerKey || best.lang === 'es' || failedTrailerKeys.has(item.trailerKey)) {
+            item.trailerKey = best.key;
+            item._trailerLang = best.lang;
+          } else if (best.key === item.trailerKey) {
+            item._trailerLang = best.lang;
+          } else {
+            item._trailerLang = item._trailerLang || best.lang;
+          }
+          saveTrailerToSessionCache(item.id, item.trailerKey, item._trailerLang);
+        } else {
+          saveTrailerToSessionCache(item.id, item.trailerKey || '', item._trailerLang || '');
+        }
         item._trailerChecked = true;
-        saveTrailerToSessionCache(item.id, key);
-        return key;
+        item._esChecked = true;
+        return item.trailerKey || '';
       })
       .catch(() => {
         item._trailerChecked = true;
-        return '';
+        item._esChecked = true;
+        return item.trailerKey || '';
       })
       .finally(() => {
         inFlightTrailerPromises.delete(item.id);
@@ -504,11 +543,11 @@
 
   function prefetchTrailersAhead(centerIndex) {
     const start = Math.max(0, centerIndex + 1);
-    const end = Math.min(currentFeed.length - 1, centerIndex + 5);
+    const end = Math.min(currentFeed.length - 1, centerIndex + 6);
     for (let i = start; i <= end; i++) {
       const it = currentFeed[i];
-      if (!it || isLiveItem(it) || it.trailerKey || it._trailerChecked) continue;
-      resolveTrailerForItem(it).then(key => {
+      if (!it || isLiveItem(it) || (it.trailerKey && it._esChecked)) continue;
+      resolveTrailerForItem(it, true).then(key => {
         if (!key) return;
         const reel = document.getElementById(`reel-${i}`);
         if (reel && currentFeed[i] && currentFeed[i].id === it.id) {
@@ -1634,8 +1673,11 @@
       : 'https://filtv.bytelog.lat';
 
     const iframe = document.createElement('iframe');
+    // Si el tráiler NO está en español, activar subtítulos CC en español automáticamente
+    const isSpanishTrailer = item._trailerLang === 'es';
+    const subParams = isSpanishTrailer ? '&hl=es' : '&cc_load_policy=1&cc_lang_pref=es&hl=es';
     // mute=1 garantiza autoplay sin bloqueos; visible de inmediato si reproduce (el póster solo queda para errores o sin tráiler)
-    iframe.src = `https://www.youtube.com/embed/${item.trailerKey}?autoplay=1&mute=1&controls=0&playsinline=1&rel=0&modestbranding=1&disablekb=1&iv_load_policy=3&enablejsapi=1&fs=0&loop=1&playlist=${item.trailerKey}&origin=${encodeURIComponent(originParam)}&widgetid=${index + 1}`;
+    iframe.src = `https://www.youtube.com/embed/${item.trailerKey}?autoplay=1&mute=1&controls=0&playsinline=1&rel=0&modestbranding=1&disablekb=1&iv_load_policy=3&enablejsapi=1&fs=0&loop=1&playlist=${item.trailerKey}${subParams}&origin=${encodeURIComponent(originParam)}&widgetid=${index + 1}`;
     iframe.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
     iframe.setAttribute('allow', 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share');
     iframe.setAttribute('allowfullscreen', 'true');
@@ -1937,9 +1979,25 @@
       return;
     }
 
-    // ── TRÁILER DE YOUTUBE ──
+    // ── TRÁILER DE YOUTUBE (prioriza español antes de montar; si no hay ES, activa CC en español) ──
     if (item.trailerKey) {
-      mountYouTubeIframe(container, reel, item, index);
+      if (item._esChecked) {
+        mountYouTubeIframe(container, reel, item, index);
+        return;
+      }
+      const capturedItemId = item.id;
+      Promise.race([
+        resolveTrailerForItem(item, true),
+        new Promise(resolve => setTimeout(() => resolve(item.trailerKey), 380))
+      ]).then(() => {
+        if (currentMountedId !== capturedItemId) return;
+        const freshContainer = document.getElementById(`player-container-${index}`);
+        const freshReel = document.getElementById(`reel-${index}`);
+        if (freshContainer && item.trailerKey) {
+          if (freshReel) freshReel.dataset.trailerKey = item.trailerKey;
+          mountYouTubeIframe(freshContainer, freshReel, item, index);
+        }
+      });
       return;
     }
 
@@ -3785,16 +3843,14 @@
             const tmdbId     = String(r.id);
             const internalId = isTv ? `serie-${tmdbId}` : `movie-${tmdbId}`;
 
-            let trailerKey = null;
+            let trailerKey = '';
+            let trailerLang = '';
             try {
-              const vRes = await fetch(`https://api.themoviedb.org/3/${r.media_type}/${tmdbId}/videos?api_key=${apiKey}&language=es-MX`);
+              const vRes = await fetch(`https://api.themoviedb.org/3/${r.media_type}/${tmdbId}/videos?api_key=${apiKey}&include_video_language=es,es-MX,es-ES,en,ja`);
               const vData = await vRes.json();
-              trailerKey  = ((vData.results || []).find(v => v.site === 'YouTube' && (v.type === 'Trailer' || v.type === 'Teaser')) || {}).key;
-              if (!trailerKey) {
-                const vResEn  = await fetch(`https://api.themoviedb.org/3/${r.media_type}/${tmdbId}/videos?api_key=${apiKey}&language=en-US`);
-                const vDataEn = await vResEn.json();
-                trailerKey    = ((vDataEn.results || []).find(v => v.site === 'YouTube' && (v.type === 'Trailer' || v.type === 'Teaser')) || {}).key;
-              }
+              const best = pickBestTmdbYouTubeVideoEntry(vData.results);
+              trailerKey = best.key;
+              trailerLang = best.lang;
             } catch (e) {}
 
             return {
@@ -3811,6 +3867,8 @@
                              ? `https://image.tmdb.org/t/p/w500${r.poster_path}`
                              : 'https://image.tmdb.org/t/p/w500/3AxfnEViGaVspgifEag5au5bVJc.jpg',
               trailerKey:  trailerKey || '',
+              _trailerLang: trailerLang || '',
+              _esChecked:  true,
               urlDestino:  `https://filtv.bytelog.lat/${isTv ? 'serie' : 'pelicula'}/${tmdbId}`,
               btnTexto:    isTv ? 'Ver Serie Completa' : 'Ver Película Completa',
               likesCount: 0, savesCount: 0, sharesCount: 0
