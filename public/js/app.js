@@ -123,6 +123,14 @@
   function resolveLiveCandidateUrls(item) {
     const out = [];
     if (!item) return out;
+    if (item.embedUrl) {
+      out.push({
+        label: 'Señal Oficial (Rápida)',
+        url: item.embedUrl,
+        isProxy: false,
+        isEmbed: true
+      });
+    }
     if (item.hdProxyUrl && proxyApiSupported) {
       out.push({
         label: 'Señal 1080p Full HD',
@@ -1682,8 +1690,23 @@
       currentHlsInstance = null;
     }
 
-    // ── CANAL EN VIVO (HLS / HTML5) ──
+    // ── CANAL EN VIVO (Embed Oficial / HLS / HTML5) ──
     const liveCandidates = resolveLiveCandidateUrls(item);
+    if (liveCandidates.length > 0 && liveCandidates[0].isEmbed) {
+      if (!container.querySelector('.video-poster-fallback')) {
+        container.appendChild(createPosterImgElement(item, true));
+      }
+      container.querySelectorAll('iframe, video, .live-connecting-pill, .live-retry-btn, .video-error-badge').forEach(el => el.remove());
+      const sep = liveCandidates[0].url.includes('?') ? '&' : '?';
+      const iframe = document.createElement('iframe');
+      iframe.src = `${liveCandidates[0].url}${sep}autoplay=1&mute=1`;
+      iframe.setAttribute('allow', 'autoplay; fullscreen; picture-in-picture; encrypted-media');
+      iframe.setAttribute('allowfullscreen', 'true');
+      iframe.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+      iframe.className = 'is-ready';
+      container.appendChild(iframe);
+      return;
+    }
     if (liveCandidates.length > 0) {
       // Mantener el póster limpio debajo mientras el canal en vivo conecta (evita pantalla negra abrupta)
       if (!container.querySelector('.video-poster-fallback')) {
@@ -2553,6 +2576,34 @@
         try { currentCinemaHls.destroy(); } catch (e) {}
         currentCinemaHls = null;
       }
+
+      // Señal oficial en iframe HTTPS (ej. Dailymotion oficial de panamericana.pe): carga directa sin proxy
+      if (cand.isEmbed) {
+        hideCinemaLoader();
+        fullPlayerMediaHost.innerHTML = '';
+        const sep = cand.url.includes('?') ? '&' : '?';
+        const iframe = document.createElement('iframe');
+        iframe.className = 'cinema-iframe';
+        iframe.src = `${cand.url}${sep}autoplay=1`;
+        iframe.setAttribute('allow', 'autoplay; fullscreen; picture-in-picture; encrypted-media');
+        iframe.setAttribute('allowfullscreen', 'true');
+        iframe.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+        fullPlayerMediaHost.appendChild(iframe);
+        renderCinemaQualityPills(null, [], -1, sourceList, activeCandIdx, loadCinemaLiveCandidate);
+        return;
+      }
+
+      // Si veníamos de un iframe oficial, restaurar el elemento <video> para HLS
+      if (!fullPlayerMediaHost.contains(video)) {
+        fullPlayerMediaHost.innerHTML = '';
+        fullPlayerMediaHost.appendChild(video);
+        if (fullPlayerLoader) {
+          fullPlayerLoader.style.display = 'flex';
+          const loaderSpan = fullPlayerLoader.querySelector('span');
+          if (loaderSpan) loaderSpan.textContent = 'Conectando con la señal en vivo...';
+        }
+      }
+      renderCinemaQualityPills(null, [], -1, sourceList, activeCandIdx, loadCinemaLiveCandidate);
 
       if (window.Hls && Hls.isSupported() && (cand.url.includes('.m3u8') || cand.isProxy)) {
         const hls = new Hls(HLS_FAST_CONFIG);

@@ -3118,6 +3118,7 @@ window.CATALOG = {
       "año": "2026",
       "valoracion": "9.5",
       "poster": "assets/channels/canal-panamericana-tv-1080p.svg",
+      "embedUrl": "https://geo.dailymotion.com/player/x1ks1a.html?video=xa50i1c",
       "streamUrl": "http://190.93.224.42/PANAMERICANA/index.m3u8",
       "hdProxyUrl": "http://45.171.108.253:8888/PANAMERICANA/tracks-v1a1/mono.m3u8",
       "urlDestino": "https://filtv.bytelog.lat/canal/panamericana-tv-1080p",
