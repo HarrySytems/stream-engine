@@ -737,15 +737,6 @@
   const brandLogoHome          = document.getElementById('brandLogoHome');
   const btnFloatUp             = document.getElementById('btnFloatUp');
   const btnFloatDown           = document.getElementById('btnFloatDown');
-  const commentsPanel          = document.getElementById('commentsPanel');
-  const commentsList           = document.getElementById('commentsList');
-  const commentsHeaderCount    = document.getElementById('commentsHeaderCount');
-  const btnCloseComments       = document.getElementById('btnCloseComments');
-  const commentForm            = document.getElementById('commentForm');
-  const commentTextInput       = document.getElementById('commentTextInput');
-  const commentUserHandle      = document.getElementById('commentUserHandle');
-  const btnSendComment         = document.getElementById('btnSendComment');
-  const commentsBackdrop       = document.getElementById('commentsBackdrop');
   const searchInput            = document.getElementById('searchInput');
   const searchSuggestions      = document.getElementById('searchSuggestions');
   const btnClearSearch         = document.getElementById('btnClearSearch');
@@ -815,21 +806,6 @@
   }
   if (btnDismissWarning) {
     btnDismissWarning.addEventListener('click', () => fileProtocolWarning.classList.remove('show'));
-  }
-
-  // Nombre de usuario en Supabase
-  if (localStorage.getItem('filmtv_username') && commentUserHandle) {
-    commentUserHandle.value = localStorage.getItem('filmtv_username');
-  }
-  if (commentUserHandle) {
-    commentUserHandle.addEventListener('change', () => {
-      localStorage.setItem('filmtv_username', commentUserHandle.value.trim() || 'Usuario_FilmTV');
-    });
-  }
-  if (commentTextInput) {
-    commentTextInput.addEventListener('input', () => {
-      if (btnSendComment) btnSendComment.disabled = !commentTextInput.value.trim();
-    });
   }
 
   // ============================================================
@@ -907,7 +883,6 @@
   // ============================================================
   function setupWheelNavigation() {
     feedContainer.addEventListener('wheel', e => {
-      if (e.target.closest('#commentsPanel')) return;
       if (Math.abs(e.deltaY) < 12) return;
       e.preventDefault();
 
@@ -1077,7 +1052,6 @@
 
       if (currentFeed.length > 0) {
         mountActiveMedia(0);
-        loadCommentsForMovie(currentFeed[0].id);
       }
     };
 
@@ -1211,16 +1185,6 @@
             </button>
           </div>
         </div>
-
-        <!-- Barra lateral de acciones: Solo Comentarios -->
-        <div class="action-bar">
-          <div class="action-btn-item">
-            <button class="action-circle-btn btn-comments ${isLive ? 'comments-disabled-btn' : ''}" data-id="${item.id}" data-islive="${isLive}" aria-label="Comentarios">
-              <svg viewBox="0 0 24 24"><path d="M21.99 4c0-1.1-.89-2-1.99-2H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h14l4 4-.01-18zM18 14H6v-2h12v2zm0-3H6V9h12v2zm0-3H6V6h12v2z"/></svg>
-            </button>
-            <span class="action-count count-comments" id="comment-count-badge-${item.id}">${isLive ? 'Off' : '0'}</span>
-          </div>
-        </div>
       </div>
     `;
 
@@ -1257,17 +1221,6 @@
         e.preventDefault();
         e.stopPropagation();
         toggleSound(index);
-      });
-    }
-
-    // Comentarios
-    const commentsBtn = reel.querySelector('.btn-comments');
-    if (commentsBtn) {
-      commentsBtn.addEventListener('click', () => {
-        if (commentsBtn.dataset.islive === 'true') return;
-        const movieId = commentsBtn.dataset.id;
-        toggleCommentsPanel(true);
-        loadCommentsForMovie(movieId);
       });
     }
 
@@ -1396,8 +1349,6 @@
           if (scrollDebounceTimer) clearTimeout(scrollDebounceTimer);
           scrollDebounceTimer = setTimeout(() => {
             mountActiveMedia(index);
-            const movieId = reel.dataset.id;
-            if (movieId) loadCommentsForMovie(movieId);
           }, 120);
         } else if (!entry.isIntersecting || entry.intersectionRatio < 0.05) {
           if (index !== currentActiveIndex) {
@@ -1561,7 +1512,7 @@
       : 'https://filtv.bytelog.lat';
 
     const iframe = document.createElement('iframe');
-    // mute=1 garantiza autoplay sin bloqueos; opacity:0 hasta playerState===1 para mostrar siempre el póster HD primero
+    // mute=1 garantiza autoplay sin bloqueos; visible de inmediato si reproduce (el póster solo queda para errores o sin tráiler)
     iframe.src = `https://www.youtube.com/embed/${item.trailerKey}?autoplay=1&mute=1&controls=0&playsinline=1&rel=0&modestbranding=1&disablekb=1&iv_load_policy=3&enablejsapi=1&fs=0&loop=1&playlist=${item.trailerKey}&origin=${encodeURIComponent(originParam)}&widgetid=${index + 1}`;
     iframe.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
     iframe.setAttribute('allow', 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share');
@@ -1599,21 +1550,6 @@
       const t = setTimeout(handshakeAndAudio, delay);
       activeUnmuteTimers.push(t);
     });
-
-    // Watchdog: si el embed está bloqueado o no responde tras 9.5 s, mantiene el póster HD limpio con aviso discreto
-    if (activeTrailerWatchdog) clearTimeout(activeTrailerWatchdog);
-    activeTrailerWatchdog = setTimeout(() => {
-      if (currentMountedId !== capturedItemId) return;
-      if (!iframe.classList.contains('is-ready') && iframe.dataset.ytAlive !== 'true') {
-        let badge = container.querySelector('.video-error-badge');
-        if (!badge) {
-          badge = document.createElement('div');
-          badge.className = 'video-error-badge';
-          badge.innerHTML = '<span>Tráiler no disponible</span>';
-          container.appendChild(badge);
-        }
-      }
-    }, 9500);
   }
 
   /**
@@ -2064,7 +2000,6 @@
       if (failedTrailerKeys.has(item.trailerKey)) return;
       const iframe = container.querySelector('iframe');
       if (!iframe) { mountActiveMedia(index); return; }
-      if (!iframe.classList.contains('is-ready')) return;
 
       if (iframe.contentWindow && reel) {
         const isCurrentlyPaused = (reel.dataset.paused === 'true');
@@ -2107,201 +2042,6 @@
     if (!isGlobalMuted) return;
     toggleSound(currentActiveIndex);
   }
-
-  // ============================================================
-  // PANEL DE COMENTARIOS
-  // ============================================================
-  let activeMovieIdForComments = null;
-  let commentFetchCounter      = 0;
-
-  function loadCommentsForMovie(movieId) {
-    activeMovieIdForComments = movieId;
-
-    const currentItem = currentFeed.find(item => item.id === movieId);
-    const isLiveChannel = currentItem && (
-      currentItem.tipo === 'canal' || currentItem.streamUrl ||
-      currentItem.seccion === 'tdt' || currentItem.seccion === 'free' || currentItem.seccion === 'tvcable'
-    );
-
-    const commentUserBadge         = document.getElementById('commentUserBadge');
-    const commentLiveDisabledNotice = document.getElementById('commentLiveDisabledNotice');
-
-    if (isLiveChannel) {
-      const sectionName = currentItem.seccion ? currentItem.seccion.toUpperCase() : 'EN VIVO';
-      commentsHeaderCount.textContent = 'Comentarios (Desactivados)';
-      commentsList.innerHTML = `
-        <div class="comments-empty-state comments-live-disabled">
-          <div style="width:58px;height:58px;border-radius:50%;background:rgba(254,44,85,0.12);display:flex;align-items:center;justify-content:center;margin-bottom:14px;">
-            <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="#fe2c55" stroke-width="2">
-              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
-              <line x1="2" y1="2" x2="22" y2="22" stroke="#fe2c55" stroke-width="2.5"></line>
-            </svg>
-          </div>
-          <p style="font-weight:800;color:#fff;font-size:14px;letter-spacing:0.5px;text-transform:uppercase;">COMENTARIOS DESACTIVADOS PARA ${escapeHTML(sectionName)}</p>
-          <p style="font-size:12px;color:#888;margin-top:8px;line-height:1.5;max-width:270px;text-align:center;">Las transmisiones en vivo no admiten comentarios.</p>
-        </div>`;
-      if (commentUserBadge) commentUserBadge.style.display = 'none';
-      if (commentForm)      commentForm.style.display      = 'none';
-      if (commentLiveDisabledNotice) {
-        commentLiveDisabledNotice.style.display = 'block';
-        commentLiveDisabledNotice.innerHTML = `<span>COMENTARIOS DESACTIVADOS PARA ${escapeHTML(sectionName)}</span>`;
-      }
-      return;
-    }
-
-    if (commentUserBadge)          commentUserBadge.style.display          = 'flex';
-    if (commentForm)               commentForm.style.display               = 'flex';
-    if (commentLiveDisabledNotice) commentLiveDisabledNotice.style.display = 'none';
-
-    const cached = window.CommentsDB.getCachedComments(movieId);
-    renderCommentsList(cached);
-    const count = cached ? cached.length : 0;
-    commentsHeaderCount.textContent = `Comentarios (${count})`;
-    const badge = document.getElementById(`comment-count-badge-${movieId}`);
-    if (badge) badge.textContent = String(count);
-
-    const currentReq = ++commentFetchCounter;
-    window.CommentsDB.getComments(movieId).then(freshComments => {
-      if (currentReq !== commentFetchCounter || activeMovieIdForComments !== movieId) return;
-      if (freshComments) {
-        renderCommentsList(freshComments);
-        const freshCount = freshComments.length;
-        commentsHeaderCount.textContent = `Comentarios (${freshCount})`;
-        if (badge) badge.textContent = String(freshCount);
-      }
-    }).catch(() => {});
-  }
-
-  function renderCommentsList(comments) {
-    commentsList.innerHTML = '';
-    if (!comments || comments.length === 0) {
-      commentsList.innerHTML = `
-        <div class="comments-empty-state">
-          <p style="font-weight:600;color:#fff;">Aún no hay comentarios</p>
-          <p style="font-size:12px;color:#888;">¡Sé el primero en comentar!</p>
-        </div>`;
-      return;
-    }
-    comments.forEach(c => {
-      const itemEl = document.createElement('div');
-      itemEl.className = 'comment-item';
-      itemEl.id = `comment-${c.id}`;
-      const timeAgo   = formatTimeAgo(c.created_at);
-      const avatarUrl = c.avatar || `https://api.dicebear.com/7.x/bottts/svg?seed=${encodeURIComponent(c.usuario)}`;
-      itemEl.innerHTML = `
-        <img src="${avatarUrl}" alt="${c.usuario}" class="comment-avatar">
-        <div class="comment-content">
-          <span class="comment-author">${escapeHTML(c.usuario)}</span>
-          <p class="comment-text">${escapeHTML(c.comentario)}</p>
-          <div class="comment-meta-row">
-            <span>${timeAgo}</span>
-            <button class="comment-btn-reply" data-author="${escapeHTML(c.usuario)}">Responder</button>
-          </div>
-        </div>
-        <button class="comment-like-btn" data-id="${c.id}" data-likes="${c.likes || 0}">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/>
-          </svg>
-          <span class="comment-likes-num">${c.likes || 0}</span>
-        </button>`;
-      const likeBtn = itemEl.querySelector('.comment-like-btn');
-      likeBtn.addEventListener('click', async () => {
-        const cur      = parseInt(likeBtn.dataset.likes, 10) || 0;
-        const newLikes = cur + 1;
-        likeBtn.dataset.likes = newLikes;
-        likeBtn.querySelector('.comment-likes-num').textContent = newLikes;
-        likeBtn.classList.add('liked');
-        likeBtn.querySelector('svg').setAttribute('fill', 'var(--accent-red)');
-        await window.CommentsDB.likeComment(c.id, cur);
-      });
-      const replyBtn = itemEl.querySelector('.comment-btn-reply');
-      replyBtn.addEventListener('click', () => {
-        commentTextInput.value = `@${replyBtn.dataset.author} `;
-        commentTextInput.focus();
-        btnSendComment.disabled = false;
-      });
-      commentsList.appendChild(itemEl);
-    });
-  }
-
-  commentForm.addEventListener('submit', async e => {
-    e.preventDefault();
-    const text = commentTextInput.value.trim();
-    const user = commentUserHandle.value.trim() || 'Usuario_FilmTV';
-    if (!text || !activeMovieIdForComments) return;
-    btnSendComment.disabled = true;
-    try {
-      const added = await window.CommentsDB.addComment(activeMovieIdForComments, user, text);
-      if (added) {
-        commentTextInput.value = '';
-        const emptyState = commentsList.querySelector('.comments-empty-state');
-        if (emptyState) emptyState.remove();
-        const itemEl = document.createElement('div');
-        itemEl.className = 'comment-item';
-        itemEl.innerHTML = `
-          <img src="${added.avatar}" alt="${added.usuario}" class="comment-avatar">
-          <div class="comment-content">
-            <span class="comment-author">${escapeHTML(added.usuario)}</span>
-            <p class="comment-text">${escapeHTML(added.comentario)}</p>
-            <div class="comment-meta-row"><span>Hace unos segundos</span></div>
-          </div>
-          <button class="comment-like-btn" data-likes="0">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/>
-            </svg>
-            <span class="comment-likes-num">0</span>
-          </button>`;
-        commentsList.prepend(itemEl);
-        const currentCount = commentsList.querySelectorAll('.comment-item').length;
-        commentsHeaderCount.textContent = `Comentarios (${currentCount})`;
-        const badge = document.getElementById(`comment-count-badge-${activeMovieIdForComments}`);
-        if (badge) badge.textContent = String(currentCount);
-        showToast('Comentario publicado');
-      }
-    } catch (err) {
-      showToast('Error al publicar comentario');
-    } finally {
-      btnSendComment.disabled = false;
-    }
-  });
-
-  function toggleCommentsPanel(open) {
-    const isMobile = window.innerWidth <= 768;
-    if (isMobile) {
-      if (open) {
-        commentsPanel.classList.add('open-mobile');
-        commentsBackdrop.classList.add('show');
-      } else {
-        commentsPanel.classList.remove('open-mobile');
-        commentsBackdrop.classList.remove('show');
-
-        // Al cerrar panel de comentarios, reanudar de inmediato el video activo
-        const currentContainer = document.getElementById(`player-container-${currentActiveIndex}`);
-        const currentReel      = document.getElementById(`reel-${currentActiveIndex}`);
-        if (currentContainer) {
-          const iframe = currentContainer.querySelector('iframe');
-          const video  = currentContainer.querySelector('video');
-          if (iframe && iframe.contentWindow) {
-            try {
-              iframe.contentWindow.postMessage(JSON.stringify({ event: 'command', func: 'playVideo', args: [] }), '*');
-            } catch (e) {}
-            if (currentReel) currentReel.dataset.paused = 'false';
-            _sendIframeAudioCommand(iframe, isGlobalMuted);
-          } else if (video) {
-            video.play().catch(() => {});
-            if (currentReel) currentReel.dataset.paused = 'false';
-          } else {
-            mountActiveMedia(currentActiveIndex);
-          }
-        }
-      }
-    } else {
-      commentsPanel.classList.toggle('collapsed', !open);
-    }
-  }
-
-  btnCloseComments.addEventListener('click',   () => toggleCommentsPanel(false));
-  commentsBackdrop.addEventListener('click',   () => toggleCommentsPanel(false));
 
   // ============================================================
   // REPRODUCTOR DE CINE INTEGRADO (IN-APP CINEMA FULL PLAYER)
@@ -2406,7 +2146,6 @@
     // Reanudar video del feed
     if (currentFeed && currentFeed[currentActiveIndex]) {
       mountActiveMedia(currentActiveIndex);
-      loadCommentsForMovie(currentFeed[currentActiveIndex].id);
     }
   }
 
@@ -3902,7 +3641,6 @@
       setupScrollObserver();
       updateFloatingArrowsState();
       mountActiveMedia(0);
-      loadCommentsForMovie(currentFeed[0].id);
     }
 
     // Consulta en TMDB API
@@ -4003,7 +3741,6 @@
           setupScrollObserver();
           updateFloatingArrowsState();
           mountActiveMedia(0);
-          loadCommentsForMovie(currentFeed[0].id);
         })
         .catch(err => console.error('Error TMDB:', err));
     }

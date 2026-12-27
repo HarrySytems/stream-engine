@@ -24,7 +24,7 @@
   --accent-yellow-hover: #e6b800;
 
   --sidebar-width: 240px;
-  --comments-width: 380px;
+  --comments-width: 0px;
 
   --font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
 }
@@ -55,7 +55,7 @@ html, body {
    ========================================================================== */
 .desktop-floating-nav {
   position: fixed;
-  right: calc(var(--comments-width) + 16px);
+  right: 24px;
   top: 50%;
   transform: translateY(-50%);
   display: flex;
@@ -64,10 +64,6 @@ html, body {
   z-index: 60;
   pointer-events: auto;
   transition: right 0.25s ease;
-}
-
-body:has(.comments-panel.collapsed) .desktop-floating-nav {
-  right: 20px;
 }
 
 .btn-float-arrow {
@@ -509,11 +505,6 @@ body:has(.comments-panel.collapsed) .desktop-floating-nav {
   pointer-events: none !important; /* BLOQUEO TOTAL DE CLICS A YOUTUBE */
   user-select: none;
   z-index: 2;
-  opacity: 0;
-  transition: opacity 0.3s ease;
-}
-
-.video-player-container iframe.is-ready {
   opacity: 1;
 }
 

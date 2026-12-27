@@ -62,7 +62,7 @@
   <link rel="preconnect" href="https://i.ytimg.com" crossorigin>
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
   <link rel="dns-prefetch" href="https://redirector.rudo.video">
-  <link rel="stylesheet" href="css/style.css?v=2.7.6">
+  <link rel="stylesheet" href="css/style.css?v=2.7.9">
   <!-- Supabase JS Client v2 CDN -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
   <!-- HLS.js CDN fijado para caché estable -->
@@ -84,8 +84,7 @@
     <button class="btn-dismiss-warning" id="btnDismissWarning">✕</button>
   </div>
 
-  <!-- Mobile Comments Backdrop -->
-  <div class="comments-backdrop" id="commentsBackdrop"></div>
+  <!-- Overlay de comentarios eliminado globalmente -->
 
   <!-- Flechas flotantes de navegación rápida en PC (Exactas a TikTok Desktop) -->
   <div class="desktop-floating-nav" id="desktopFloatingNav">
@@ -382,43 +381,6 @@
       </div>
     </section>
 
-    <!-- 3. Right Comments Panel (Desktop & Mobile Modal) -->
-    <aside class="comments-panel" id="commentsPanel">
-      <div class="comments-header">
-        <span class="comments-title" id="commentsHeaderCount">Comentarios (0)</span>
-        <button class="btn-close-comments" id="btnCloseComments" aria-label="Cerrar panel de comentarios">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.5">
-            <line x1="18" y1="6" x2="6" y2="18"></line>
-            <line x1="6" y1="6" x2="18" y2="18"></line>
-          </svg>
-        </button>
-      </div>
-
-      <!-- Scrollable Comments -->
-      <div class="comments-list" id="commentsList">
-        <!-- Rendered dynamically -->
-      </div>
-
-      <!-- Comment Input Area (Siempre anclado al fondo) -->
-      <div class="comment-input-area" id="commentInputArea">
-        <div class="comment-user-badge" id="commentUserBadge">
-          <span>Comentando como:</span>
-          <input type="text" id="commentUserHandle" value="Usuario_FilmTV" placeholder="Tu nombre">
-        </div>
-        <form class="comment-input-row" id="commentForm">
-          <input type="text" id="commentTextInput" placeholder="Añadir comentario..." autocomplete="off">
-          <button type="submit" class="btn-send-comment" id="btnSendComment" aria-label="Publicar comentario" disabled>
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
-              <path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"></path>
-            </svg>
-          </button>
-        </form>
-        <div class="comment-live-disabled-notice" id="commentLiveDisabledNotice" style="display:none;">
-          <span>COMENTARIOS DESACTIVADOS PARA EN VIVO</span>
-        </div>
-      </div>
-    </aside>
-
   </div>
 
   <!-- Sugerencias flotantes de búsqueda estilo YouTube (siempre encima del reproductor) -->
@@ -427,6 +389,6 @@
   <!-- Scripts -->
   <script src="js/data.js?v=2.7.8" defer></script>
   <script src="js/supabase-client.js?v=2.7.4" defer></script>
-  <script src="js/app.js?v=2.7.8" defer></script>
+  <script src="js/app.js?v=2.7.9" defer></script>
 </body>
 </html>
