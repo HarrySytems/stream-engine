@@ -739,6 +739,7 @@
   const btnSendComment         = document.getElementById('btnSendComment');
   const commentsBackdrop       = document.getElementById('commentsBackdrop');
   const searchInput            = document.getElementById('searchInput');
+  const searchSuggestions      = document.getElementById('searchSuggestions');
   const btnClearSearch         = document.getElementById('btnClearSearch');
   const btnMobileSearch        = document.getElementById('btnMobileSearch');
   const mobileNavDefault       = document.getElementById('mobileNavDefault');
@@ -1003,7 +1004,8 @@
     // 1. Detener y destruir de raíz todos los reproductores activos (cero audio residual)
     _stopAllMedia();
 
-    // Limpiar búsqueda previa al cambiar de pestaña para evitar texto residual
+    // Limpiar búsqueda y cerrar sugerencias previas al cambiar de pestaña para evitar texto residual
+    hideSearchSuggestions();
     if (sectionKey !== 'catalogo') {
       clearTimeout(searchDebounceTimer);
       if (searchInput) searchInput.value = '';
@@ -2292,12 +2294,23 @@
   function setupCinemaPlayerEvents() {
     if (btnBackToFeed) btnBackToFeed.addEventListener('click', closeFullPlayer);
     window.addEventListener('keydown', e => {
-      if (e.key === 'Escape' && document.body.classList.contains('full-player-active')) closeFullPlayer();
+      if (e.key === 'Escape') {
+        if (searchSuggestions && searchSuggestions.style.display !== 'none') {
+          hideSearchSuggestions();
+          return;
+        }
+        if (document.body.classList.contains('full-player-active')) closeFullPlayer();
+      }
     });
   }
 
   function openFullPlayer(item) {
     if (!item) return;
+    hideSearchSuggestions();
+    if (currentCinemaHls) {
+      try { currentCinemaHls.destroy(); } catch (e) {}
+      currentCinemaHls = null;
+    }
     activeCinemaItem = item;
 
     // Pausar y silenciar el reproductor del feed
@@ -3257,41 +3270,393 @@
   }
 
   // ============================================================
-  // BÚSQUEDA UNIVERSAL (CATÁLOGO COMPLETO + TMDB API)
+  // BÚSQUEDA UNIVERSAL (CATÁLOGO COMPLETO + TMDB API + SUGERENCIAS EN VIVO)
   // ============================================================
-  let searchDebounceTimer  = null;
-  let activeSearchQueryId  = 0;
+  let searchDebounceTimer     = null;
+  let suggestionDebounceTimer = null;
+  let activeSearchQueryId     = 0;
+  let activeSuggestionSeq     = 0;
+  let currentSuggestionItems  = [];
+  let activeSuggestionIndex   = -1;
+  let activeSearchAnchorEl    = null;
+
+  function setSearchAriaExpanded(expanded) {
+    const val = expanded ? 'true' : 'false';
+    if (searchInput) searchInput.setAttribute('aria-expanded', val);
+    if (mobileSearchInput) mobileSearchInput.setAttribute('aria-expanded', val);
+  }
+
+  function positionSearchSuggestions() {
+    if (!searchSuggestions || searchSuggestions.style.display === 'none') return;
+    if (window.innerWidth <= 768) {
+      const topNav = document.querySelector('.mobile-top-nav');
+      const top = topNav ? Math.max(54, Math.round(topNav.getBoundingClientRect().bottom + 4)) : 60;
+      searchSuggestions.style.top = `${top}px`;
+      searchSuggestions.style.left = '8px';
+      return;
+    }
+    const anchor = activeSearchAnchorEl || (searchInput ? searchInput.closest('.search-bar') : null);
+    if (!anchor) return;
+    const rect = anchor.getBoundingClientRect();
+    const width = Math.min(344, window.innerWidth - 16);
+    const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
+    searchSuggestions.style.width = `${width}px`;
+    searchSuggestions.style.left = `${Math.round(left)}px`;
+    searchSuggestions.style.top = `${Math.round(rect.bottom + 8)}px`;
+  }
+
+  function hideSearchSuggestions() {
+    clearTimeout(suggestionDebounceTimer);
+    activeSuggestionSeq++;
+    activeSuggestionIndex = -1;
+    currentSuggestionItems = [];
+    if (searchSuggestions) searchSuggestions.style.display = 'none';
+    setSearchAriaExpanded(false);
+  }
+
+  function normalizeSuggestionKey(item) {
+    const t = String(item.titulo || '').trim().toLowerCase();
+    const kind = isLiveItem(item) ? 'live' : String(item.tipo || 'pelicula');
+    return `${kind}::${t}`;
+  }
+
+  function getLocalSuggestionMatches(cleanQ) {
+    const qLower = cleanQ.toLowerCase();
+    const scored = [];
+    const seenIds = new Set();
+    const seenKeys = new Set();
+    if (!window.CATALOG) return [];
+
+    Object.keys(window.CATALOG).forEach(sec => {
+      (window.CATALOG[sec] || []).forEach(raw => {
+        if (!raw || !raw.id || seenIds.has(raw.id)) return;
+        const item = normalizeFeedItem(raw) || raw;
+        const live = isLiveItem(item);
+        if (live && resolveLiveCandidateUrls(item).length === 0) return;
+        const title = String(item.titulo || '').toLowerCase();
+        const cat = String(item.categoria || '').toLowerCase();
+        const desc = String(item.descripcion || '').toLowerCase();
+        let score = 0;
+        if (title === qLower) score = 100;
+        else if (title.startsWith(qLower)) score = 80;
+        else if (title.includes(qLower)) score = 60;
+        else if (cat.includes(qLower)) score = 30;
+        else if (desc.includes(qLower)) score = 20;
+        if (!score) return;
+        if (live) score += 12;
+        const dedupKey = normalizeSuggestionKey(item);
+        if (seenKeys.has(dedupKey)) return;
+        seenIds.add(item.id);
+        seenKeys.add(dedupKey);
+        scored.push({ item, score });
+      });
+    });
+
+    scored.sort((a, b) => b.score - a.score || (parseFloat(b.item.valoracion) || 0) - (parseFloat(a.item.valoracion) || 0));
+    return scored.slice(0, 8).map(x => x.item);
+  }
+
+  function updateSuggestionHighlight() {
+    if (!searchSuggestions) return;
+    const rows = searchSuggestions.querySelectorAll('.search-suggestion-item');
+    rows.forEach((row, idx) => {
+      row.classList.toggle('is-active', idx === activeSuggestionIndex);
+    });
+    if (activeSuggestionIndex >= 0 && rows[activeSuggestionIndex]) {
+      rows[activeSuggestionIndex].scrollIntoView({ block: 'nearest' });
+    }
+  }
+
+  function openSuggestionItem(item) {
+    if (!item) return;
+    hideSearchSuggestions();
+    if (searchInput) searchInput.blur();
+    if (mobileSearchInput) mobileSearchInput.blur();
+    openFullPlayer(item);
+  }
+
+  function toSmallPosterThumb(url) {
+    if (!url) return SAFE_POSTER_FALLBACK_SVG;
+    if (url.includes('image.tmdb.org/t/p/')) {
+      return url.replace(/\/t\/p\/(original|w\d+)\//, '/t/p/w185/');
+    }
+    return url;
+  }
+
+  function renderSearchSuggestions(cleanQ, items, isLoadingRemote) {
+    if (!searchSuggestions) return;
+    if (!cleanQ) { hideSearchSuggestions(); return; }
+
+    currentSuggestionItems = items.slice(0, 8);
+    activeSuggestionIndex = -1;
+    searchSuggestions.innerHTML = '';
+
+    if (currentSuggestionItems.length === 0) {
+      const box = document.createElement('div');
+      box.className = isLoadingRemote ? 'search-suggestions-status' : 'search-suggestions-empty';
+      box.textContent = isLoadingRemote
+        ? `Buscando "${cleanQ}"...`
+        : `No se encontraron resultados para "${cleanQ}"`;
+      searchSuggestions.appendChild(box);
+      searchSuggestions.style.display = 'block';
+      setSearchAriaExpanded(true);
+      positionSearchSuggestions();
+      return;
+    }
+
+    currentSuggestionItems.forEach((item, idx) => {
+      const live = isLiveItem(item);
+      const row = document.createElement('div');
+      row.className = 'search-suggestion-item';
+      row.setAttribute('role', 'option');
+      row.dataset.idx = String(idx);
+
+      const thumb = document.createElement('img');
+      thumb.className = `search-suggestion-thumb${live ? ' is-live' : ''}`;
+      thumb.src = toSmallPosterThumb(item.poster);
+      thumb.alt = item.titulo || 'FilmTV';
+      thumb.loading = 'eager';
+      thumb.decoding = 'async';
+      thumb.onerror = () => {
+        if (item.poster && thumb.src !== item.poster) {
+          thumb.src = item.poster;
+          return;
+        }
+        thumb.onerror = null;
+        thumb.src = SAFE_POSTER_FALLBACK_SVG;
+      };
+
+      const info = document.createElement('div');
+      info.className = 'search-suggestion-info';
+
+      const titleEl = document.createElement('div');
+      titleEl.className = 'search-suggestion-title';
+      titleEl.textContent = item.titulo || 'Sin título';
+
+      const metaEl = document.createElement('div');
+      metaEl.className = 'search-suggestion-meta';
+      if (live) {
+        const tag = document.createElement('span');
+        tag.className = 'search-live-tag';
+        tag.innerHTML = '<span class="search-live-dot"></span>EN VIVO';
+        metaEl.appendChild(tag);
+        const catSpan = document.createElement('span');
+        catSpan.textContent = item.categoria || 'TV';
+        metaEl.appendChild(catSpan);
+      } else {
+        const tipoLabel = item.tipo === 'serie' ? 'Serie' : (item.tipo === 'anime' ? 'Anime' : 'Película');
+        const yr = item.año ? ` · ${item.año}` : '';
+        const rt = item.valoracion ? ` · ★ ${item.valoracion}` : '';
+        metaEl.textContent = `${tipoLabel}${yr}${rt}`;
+      }
+
+      info.appendChild(titleEl);
+      info.appendChild(metaEl);
+
+      const verBtn = document.createElement('button');
+      verBtn.type = 'button';
+      verBtn.className = 'search-suggestion-ver';
+      verBtn.textContent = 'VER';
+      verBtn.setAttribute('aria-label', `Ver ${item.titulo || ''}`);
+      verBtn.addEventListener('click', e => {
+        e.preventDefault();
+        e.stopPropagation();
+        openSuggestionItem(item);
+      });
+
+      row.addEventListener('mousedown', e => {
+        // Evitar perder el foco antes de ejecutar el click
+        e.preventDefault();
+      });
+      row.addEventListener('click', () => openSuggestionItem(item));
+
+      row.appendChild(thumb);
+      row.appendChild(info);
+      row.appendChild(verBtn);
+      searchSuggestions.appendChild(row);
+    });
+
+    const footer = document.createElement('button');
+    footer.type = 'button';
+    footer.className = 'search-suggestions-footer';
+    footer.textContent = isLoadingRemote
+      ? `Buscando más resultados para "${cleanQ}"...`
+      : `Ver todos los resultados de "${cleanQ}"`;
+    footer.addEventListener('mousedown', e => e.preventDefault());
+    footer.addEventListener('click', () => {
+      hideSearchSuggestions();
+      if (document.body.classList.contains('full-player-active')) closeFullPlayer();
+      performGlobalSearch(cleanQ);
+    });
+    searchSuggestions.appendChild(footer);
+
+    searchSuggestions.style.display = 'block';
+    setSearchAriaExpanded(true);
+    positionSearchSuggestions();
+  }
+
+  function mergeSuggestionItems(baseItems, extraItems) {
+    const merged = [];
+    const seenIds = new Set();
+    const seenKeys = new Set();
+    const pushIfNew = (raw) => {
+      const item = normalizeFeedItem(raw) || raw;
+      if (!item || !item.id || seenIds.has(item.id)) return;
+      if (isLiveItem(item) && resolveLiveCandidateUrls(item).length === 0) return;
+      const key = normalizeSuggestionKey(item);
+      if (seenKeys.has(key)) return;
+      seenIds.add(item.id);
+      seenKeys.add(key);
+      merged.push(item);
+    };
+    (baseItems || []).forEach(pushIfNew);
+    (extraItems || []).forEach(pushIfNew);
+    return merged.slice(0, 8);
+  }
+
+  function fetchSearchSuggestions(rawQuery) {
+    const cleanQ = String(rawQuery || '').trim();
+    clearTimeout(suggestionDebounceTimer);
+    if (!cleanQ) {
+      hideSearchSuggestions();
+      return;
+    }
+
+    const seq = ++activeSuggestionSeq;
+    const localItems = getLocalSuggestionMatches(cleanQ);
+    const shouldFetchRemote = cleanQ.length >= 2;
+    renderSearchSuggestions(cleanQ, localItems, shouldFetchRemote);
+
+    if (!shouldFetchRemote) return;
+
+    suggestionDebounceTimer = setTimeout(async () => {
+      if (seq !== activeSuggestionSeq) return;
+      const apiKey = window.TMDB_API_KEY || '04c35731a5ee918f014970082a0088b1';
+
+      const localApiPromise = (location.protocol !== 'file:')
+        ? fetch(`/api/catalog-browse?q=${encodeURIComponent(cleanQ)}&limit=12`)
+            .then(r => (r.ok ? r.json() : { items: [] }))
+            .then(d => (Array.isArray(d.items) ? d.items : []))
+            .catch(() => [])
+        : Promise.resolve([]);
+
+      const tmdbPromise = fetch(`https://api.themoviedb.org/3/search/multi?api_key=${apiKey}&language=es-MX&query=${encodeURIComponent(cleanQ)}&page=1&include_adult=false`)
+        .then(r => (r.ok ? r.json() : { results: [] }))
+        .then(d => (d.results || [])
+          .filter(r => (r.media_type === 'movie' || r.media_type === 'tv') && (r.title || r.name) && r.poster_path)
+          .slice(0, 6)
+          .map(r => {
+            const isTv = r.media_type === 'tv';
+            const tmdbId = String(r.id);
+            const dateStr = r.release_date || r.first_air_date || '';
+            return {
+              id: isTv ? `serie-${tmdbId}` : `movie-${tmdbId}`,
+              tmdbId,
+              tipo: isTv ? 'serie' : 'pelicula',
+              seccion: isTv ? 'series' : 'peliculas',
+              titulo: r.title || r.name,
+              descripcion: r.overview || `Ver ${r.title || r.name} en FilmTV.`,
+              categoria: isTv ? 'Serie' : 'Película',
+              año: dateStr ? dateStr.slice(0, 4) : '2026',
+              valoracion: r.vote_average ? Number(r.vote_average).toFixed(1) : '7.5',
+              poster: `https://image.tmdb.org/t/p/w342${r.poster_path}`
+            };
+          }))
+        .catch(() => []);
+
+      const [catalogApiItems, tmdbItems] = await Promise.all([localApiPromise, tmdbPromise]);
+      if (seq !== activeSuggestionSeq) return;
+      const merged = mergeSuggestionItems(localItems, [...catalogApiItems, ...tmdbItems]);
+      renderSearchSuggestions(cleanQ, merged, false);
+    }, 200);
+  }
 
   function setupSearch() {
-    function handleSearchInput(q) {
-      if (btnClearSearch) btnClearSearch.style.display = q.trim() ? 'flex' : 'none';
-      if (btnMobileSearchClear) btnMobileSearchClear.style.display = q.trim() ? 'flex' : 'none';
+    function handleSearchInput(q, anchorEl) {
+      if (anchorEl) activeSearchAnchorEl = anchorEl;
+      const hasText = Boolean(q.trim());
+      if (btnClearSearch) btnClearSearch.style.display = hasText ? 'flex' : 'none';
+      if (btnMobileSearchClear) btnMobileSearchClear.style.display = hasText ? 'flex' : 'none';
+
+      // Mostrar siempre sugerencias con foto + botón VER (incluso mientras se reproduce en pantalla completa)
+      fetchSearchSuggestions(q);
+
+      // Si el usuario está viendo algo en el reproductor grande, NO tocar ni reproducir nada en segundo plano
+      if (document.body.classList.contains('full-player-active')) return;
+
       clearTimeout(searchDebounceTimer);
       searchDebounceTimer = setTimeout(() => performGlobalSearch(q), 260);
     }
 
+    function bindSearchKeydown(inputEl) {
+      inputEl.addEventListener('keydown', e => {
+        const isOpen = searchSuggestions && searchSuggestions.style.display !== 'none';
+        if (e.key === 'ArrowDown' && isOpen && currentSuggestionItems.length) {
+          e.preventDefault();
+          activeSuggestionIndex = (activeSuggestionIndex + 1) % currentSuggestionItems.length;
+          updateSuggestionHighlight();
+        } else if (e.key === 'ArrowUp' && isOpen && currentSuggestionItems.length) {
+          e.preventDefault();
+          activeSuggestionIndex = activeSuggestionIndex <= 0 ? currentSuggestionItems.length - 1 : activeSuggestionIndex - 1;
+          updateSuggestionHighlight();
+        } else if (e.key === 'Enter') {
+          e.preventDefault();
+          if (isOpen && activeSuggestionIndex >= 0 && currentSuggestionItems[activeSuggestionIndex]) {
+            openSuggestionItem(currentSuggestionItems[activeSuggestionIndex]);
+            return;
+          }
+          const q = inputEl.value.trim();
+          hideSearchSuggestions();
+          if (document.body.classList.contains('full-player-active')) closeFullPlayer();
+          performGlobalSearch(q);
+        }
+      });
+    }
+
     if (searchInput) {
+      const desktopAnchor = searchInput.closest('.search-bar');
       searchInput.addEventListener('input', () => {
         const q = searchInput.value;
         if (mobileSearchInput && mobileSearchInput.value !== q) mobileSearchInput.value = q;
-        handleSearchInput(q);
+        handleSearchInput(q, desktopAnchor);
       });
+      searchInput.addEventListener('focus', () => {
+        activeSearchAnchorEl = desktopAnchor;
+        if (searchInput.value.trim()) fetchSearchSuggestions(searchInput.value);
+      });
+      bindSearchKeydown(searchInput);
     }
 
     if (mobileSearchInput) {
       mobileSearchInput.addEventListener('input', () => {
         const q = mobileSearchInput.value;
         if (searchInput && searchInput.value !== q) searchInput.value = q;
-        handleSearchInput(q);
+        handleSearchInput(q, mobileNavSearch);
       });
+      mobileSearchInput.addEventListener('focus', () => {
+        activeSearchAnchorEl = mobileNavSearch;
+        if (mobileSearchInput.value.trim()) fetchSearchSuggestions(mobileSearchInput.value);
+      });
+      bindSearchKeydown(mobileSearchInput);
     }
+
+    document.addEventListener('mousedown', e => {
+      if (!searchSuggestions || searchSuggestions.style.display === 'none') return;
+      if (e.target.closest('#searchSuggestions, .search-bar, .mobile-nav-search')) return;
+      hideSearchSuggestions();
+    });
+    window.addEventListener('resize', positionSearchSuggestions);
+    window.addEventListener('scroll', positionSearchSuggestions, { passive: true });
 
     function clearAllSearch() {
       clearTimeout(searchDebounceTimer);
+      hideSearchSuggestions();
       if (searchInput) searchInput.value = '';
       if (mobileSearchInput) mobileSearchInput.value = '';
       if (btnClearSearch) btnClearSearch.style.display = 'none';
       if (btnMobileSearchClear) btnMobileSearchClear.style.display = 'none';
+      // Mientras se reproduce algo en el reproductor grande, limpiar el input sin reiniciar el feed trasero
+      if (document.body.classList.contains('full-player-active')) return;
       switchSection(currentSection);
     }
 

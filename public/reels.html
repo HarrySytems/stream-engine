@@ -62,7 +62,7 @@
   <link rel="preconnect" href="https://i.ytimg.com" crossorigin>
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
   <link rel="dns-prefetch" href="https://redirector.rudo.video">
-  <link rel="stylesheet" href="css/style.css?v=2.7.4">
+  <link rel="stylesheet" href="css/style.css?v=2.7.6">
   <!-- Supabase JS Client v2 CDN -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
   <!-- HLS.js CDN fijado para caché estable -->
@@ -154,7 +154,7 @@
             <circle cx="11" cy="11" r="8"></circle>
             <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
           </svg>
-          <input type="text" id="mobileSearchInput" placeholder="Buscar película, serie, canal..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+          <input type="text" id="mobileSearchInput" placeholder="Buscar película, serie, canal..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="searchSuggestions">
           <button class="mobile-search-clear-btn" id="btnMobileSearchClear" style="display: none;" aria-label="Borrar">✕</button>
         </div>
         <button class="mobile-search-cancel-btn" id="btnMobileSearchCancel">Cancelar</button>
@@ -186,7 +186,7 @@
             <circle cx="11" cy="11" r="8"></circle>
             <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
           </svg>
-          <input type="text" id="searchInput" placeholder="Buscar en FilmTV...">
+          <input type="text" id="searchInput" placeholder="Buscar en FilmTV..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="searchSuggestions">
           <button class="btn-clear-search" id="btnClearSearch" aria-label="Limpiar búsqueda">✕</button>
         </div>
       </div>
@@ -421,9 +421,12 @@
 
   </div>
 
+  <!-- Sugerencias flotantes de búsqueda estilo YouTube (siempre encima del reproductor) -->
+  <div class="search-suggestions" id="searchSuggestions" role="listbox" aria-label="Sugerencias de búsqueda" style="display: none;"></div>
+
   <!-- Scripts -->
   <script src="js/data.js?v=2.7.5" defer></script>
   <script src="js/supabase-client.js?v=2.7.4" defer></script>
-  <script src="js/app.js?v=2.7.4" defer></script>
+  <script src="js/app.js?v=2.7.6" defer></script>
 </body>
 </html>
